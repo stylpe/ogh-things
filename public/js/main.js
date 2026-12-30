@@ -214,7 +214,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     const rows = [
       ['Optimal', best, '#e6e8ee'],
       ['No-respec (Hull)', hull, colorById.get('hull')],
-      ['No-respec (5k+2)', block5k2, colorById.get('b5k2')],
+      ['No-respec (5x+2)', block5k2, colorById.get('b5k2')],
       ['Even split', even, colorById.get('even')],
       ['Two maxed', two, colorById.get('two')],
       ['Single maxed', single, colorById.get('single')]

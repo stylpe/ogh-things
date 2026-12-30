@@ -205,6 +205,7 @@ describe('strategies and metrics', () => {
     expect(STRATEGIES.map((s) => s.id)).toEqual(['hull', 'b5k2', 'even', 'two', 'single']);
     expect(byId.hull.enabled).toBe(true);
     expect(byId.b5k2.enabled).toBe(true);
+    expect(byId.b5k2.name).toBe('No-respec (5x+2)');
     expect(byId.even.enabled).toBe(true);
     expect(byId.two.enabled).toBe(false);
     expect(byId.single.enabled).toBe(false);
