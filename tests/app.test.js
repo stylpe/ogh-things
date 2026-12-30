@@ -155,24 +155,24 @@ describe('app integration', () => {
     expect(readPetLevel('72.9')).toBe(72);
   });
 
-  test('fresh load uses 51 + 46/42/39 defaults (= 30,756) with 6 strategy rows and est-box hidden', () => {
+  test('fresh load uses 10,000 + 1/1/1 defaults with 6 strategy rows and est-box hidden', () => {
     const { elements, chart } = boot();
-    expect(elements.get('total-feed').textContent).toBe('30,756');
-    expect(elements.get('opt-levels').textContent).toBe('46 / 42 / 39');
-    expect(elements.get('opt-cost').textContent).toBe('30,705 / 51');
+    expect(elements.get('total-feed').textContent).toBe('10,000');
+    expect(elements.get('opt-levels').textContent).toBe('32 / 32 / 28');
+    expect(elements.get('opt-cost').textContent).toBe('9,935 / 65');
     expect(elements.get('est-box').hidden).toBe(true);
     expect(chart.state.yMode).toBe('abs');
     expect(chart.state.smooth).toBe(false);
     expect(chart.state.logX).toBe(true);
-    expect(chart.state.xMin).toBe(24605);
-    expect(chart.state.xMax).toBe(36907);
-    expect(elements.get('chart-range').textContent).toBe('24,605 – 36,907 feed');
+    expect(chart.state.xMin).toBe(8000);
+    expect(chart.state.xMax).toBe(12000);
+    expect(elements.get('chart-range').textContent).toBe('8,000 – 12,000 feed');
     expect(elements.get('btn-focus').classList.contains('active')).toBe(true);
     const cmpBody = elements.get('cmp-body');
     expect(cmpBody.children.length).toBe(6);
     expect(cmpBody.innerHTML).toContain('Two maxed');
-    expect(cmpBody.innerHTML).toContain('48 / 47 / 9');
-    expect(cmpBody.innerHTML).toContain('56 / 26 / 3');
+    expect(cmpBody.innerHTML).toContain('35 / 34 / 14');
+    expect(cmpBody.innerHTML).toContain('42 / 14 / 8');
   });
 
   test('est-box stays hidden at 10,000 and appears when Single maxed or Optimal uses Lv. 57+', () => {
@@ -263,10 +263,10 @@ describe('app integration', () => {
     const estRows = BREAKPOINTS.filter((bp) => bp.lvs[0] > VERIFIED_MAX_LV).length;
     expect(estRows).toBeGreaterThan(0);
 
-    const idx30756 = solve(30756).idx;
+    const idx10000 = solve(10000).idx;
     const idx9045 = solve(9045).idx;
-    expect(bpBody.children[idx30756].classList.contains('active-bp')).toBe(true);
-    expect(bpBody.children[idx30756].classList.contains('uneven-bp')).toBe(true);
+    expect(bpBody.children[idx10000].classList.contains('active-bp')).toBe(true);
+    expect(bpBody.children[idx10000].classList.contains('uneven-bp')).toBe(true);
 
     elements.get('feed').value = '9045';
     elements.get('pet1').value = '1';
@@ -274,8 +274,8 @@ describe('app integration', () => {
     elements.get('pet3').value = '1';
     render();
 
-    expect(bpBody.children[idx30756].classList.contains('active-bp')).toBe(false);
-    expect(bpBody.children[idx30756].classList.contains('uneven-bp')).toBe(true);
+    expect(bpBody.children[idx10000].classList.contains('active-bp')).toBe(false);
+    expect(bpBody.children[idx10000].classList.contains('uneven-bp')).toBe(true);
     expect(bpBody.children[idx9045].classList.contains('active-bp')).toBe(true);
     expect(bpBody.children[idx9045].classList.contains('uneven-bp')).toBe(true);
 

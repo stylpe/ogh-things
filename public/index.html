@@ -20,9 +20,9 @@
       <span>TL;DR — How to Level Your 3 Pets</span>
     </div>
     <ul>
-      <li><strong>Easy no-reset rule (~99.1% optimal):</strong> Level all 3 pets evenly to <strong>Lv. 12</strong>, then push <strong>one pet 5 levels at a time</strong> to <span class="mono">17 → 22 → 27 → 32 → 37 → 42 → 47 → 52 etc</span>.</li>
-      <li><strong>Why even leveling lags behind:</strong> Pet stats jump every 5 levels (Lv. <span class="mono">6, 11, 16, 21…</span>). Keeping all 3 pets strictly equal leaves you stuck right before those jumps. Pushing one pet at a time two levels past each jump grabs the cheap boosted levels before switching pets. <em>(For ~99.2% without resets, see the 0-Respec path below.)</em></li>
-      <li><strong>When to actually reset:</strong> While resets refund 100% of feed for free, constant min-maxing only averages ~1% extra stats. Mostly worth doing if you're stuck on a stage right around <strong>Lv. 15, 20, 30, 40, or 50</strong>. Enter your total feed below for the exact best split.</li>
+      <li><strong>Easy no-reset rule (~99% optimal):</strong> Level all 3 pets evenly to <strong>Lv. 12</strong>, then push <strong>one pet 5 levels at a time</strong> to <span class="mono">17 → 22 → 27 → 32 → 37 → 42 → 47 → 52 etc</span>.</li>
+      <li><strong>Why even leveling lags behind:</strong> Pet stats jump every 5 levels (Lv. <span class="mono">6, 11, 16, 21…</span>). Keeping all 3 pets strictly equal leaves you stuck right before those jumps. Pushing one pet at a time two levels into the next tier grabs the cheap boosted levels before switching pets. <em>(For slightly higher efficiency without resets, see the 0-Respec path below.)</em></li>
+      <li><strong>When to actually reset:</strong> While resets refund 100% of feed for free, constant min-maxing only averages ~1% extra stats. Mostly worth doing if you level evenly and get stuck on a stage right around <strong>Lv. 15, 20, 30, 40, or 50</strong>. Enter your unspent feed and pet levels below for the exact best split.</li>
     </ul>
   </section>
 
@@ -33,7 +33,7 @@
           <img class="px-icon" src="./assets/pet-feed.png" width="16" height="16" alt="" aria-hidden="true">
           <span>Unspent Feed</span>
         </label>
-        <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
+        <input id="feed" type="number" min="0" step="1" value="10000" inputmode="numeric">
       </div>
       <span class="feed-op" aria-hidden="true">+</span>
       <div class="lv-group">
@@ -41,9 +41,9 @@
           <img class="px-icon" src="./assets/pet-slots.png" width="16" height="16" alt="" aria-hidden="true">
           <span>Pet Levels</span>
         </label>
-        <input id="pet1" class="lv-in" type="number" min="1" max="80" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
-        <input id="pet2" class="lv-in" type="number" min="1" max="80" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
-        <input id="pet3" class="lv-in" type="number" min="1" max="80" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
+        <input id="pet1" class="lv-in" type="number" min="1" max="80" step="1" value="1" inputmode="numeric" aria-label="Pet 1 level">
+        <input id="pet2" class="lv-in" type="number" min="1" max="80" step="1" value="1" inputmode="numeric" aria-label="Pet 2 level">
+        <input id="pet3" class="lv-in" type="number" min="1" max="80" step="1" value="1" inputmode="numeric" aria-label="Pet 3 level">
       </div>
       <span class="total-pill"><span class="muted">=</span> <span class="accent" id="total-feed">—</span> <span class="muted">total</span></span>
     </div>
