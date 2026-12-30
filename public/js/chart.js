@@ -1,24 +1,47 @@
 export const LOG_K = 100;
 
 export function fmtFeedShort(n) {
-  if (n === 0) return '0';
-  if (n >= 1000) {
-    const k = n / 1000;
+  const r = Math.round(n);
+  if (r === 0) return '0';
+  if (r >= 1000) {
+    if (r % 100 !== 0) return r.toLocaleString('en-US');
+    const k = r / 1000;
     return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}k`;
   }
-  return String(Math.round(n));
+  return String(r);
 }
 
 export function computeNiceTicks(xMin, xMax, logX, maxBudget) {
   if (logX) {
-    const cands = [0, 100, 300, 1000, 3000, 10000, 30000, 80000, 150000, 300000, maxBudget];
-    return cands.filter((c, i) => c >= xMin && c <= xMax && cands.indexOf(c) === i);
+    const effMin = Math.max(0, xMin);
+    const effMax = Math.max(effMin, xMax);
+    const decadeRatio = (effMax + LOG_K) / (effMin + LOG_K);
+    if (decadeRatio > 3.5) {
+      const decades = Math.log10(decadeRatio);
+      const mults = decades <= 1.2
+        ? [1, 1.5, 2, 3, 4, 5, 6, 8]
+        : decades <= 2.2
+          ? [1, 2, 3, 5]
+          : [1, 3];
+      const pStart = Math.max(1, Math.floor(Math.log10(Math.max(10, effMin))));
+      const pEnd = Math.ceil(Math.log10(Math.max(10, effMax)));
+      const out = [];
+      if (xMin <= 0) out.push(0);
+      for (let p = pStart; p <= pEnd; p++) {
+        const base = Math.pow(10, p);
+        for (const m of mults) {
+          const v = Math.round(m * base);
+          if (v >= xMin && v <= xMax) out.push(v);
+        }
+      }
+      return [...new Set(out)].sort((a, b) => a - b);
+    }
   }
   const span = Math.max(1, xMax - xMin);
   const rough = span / 6;
   const pow = Math.pow(10, Math.floor(Math.log10(rough)));
   const mult = rough / pow;
-  const step = mult <= 1 ? pow : mult <= 2 ? 2 * pow : mult <= 5 ? 5 * pow : 10 * pow;
+  const step = mult <= 1 ? pow : mult <= 2.5 ? 2 * pow : mult <= 5 ? 5 * pow : 10 * pow;
   const ticks = [];
   let v = Math.ceil(xMin / step) * step;
   while (v <= xMax) {
@@ -88,7 +111,7 @@ export function createChart({
   const state = {
     yMode: 'abs',
     smooth: false,
-    logX: false,
+    logX: true,
     fullRange: false,
     showOptimal: true,
     xMin: 0,
@@ -640,14 +663,16 @@ export function createChart({
     let lastLabelRight = -Infinity;
     for (const tx of xTicks) {
       const px = xToPx(tx);
-      if (px < lastLabelRight + 8) continue;
+      const label = fmtFeedShort(tx);
+      const halfW = Math.max(16, label.length * 3.6);
+      if (px - halfW < lastLabelRight + 8) continue;
       ctx.strokeStyle = 'rgba(38, 43, 54, 0.6)';
       ctx.beginPath();
       ctx.moveTo(px, pad.top);
       ctx.lineTo(px, pad.top + plotH);
       ctx.stroke();
-      ctx.fillText(fmtFeedShort(tx), px, pad.top + plotH + 7);
-      lastLabelRight = px + 22;
+      ctx.fillText(label, px, pad.top + plotH + 7);
+      lastLabelRight = px + halfW;
     }
 
     // Current budget vertical marker

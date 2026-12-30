@@ -163,6 +163,7 @@ describe('app integration', () => {
     expect(elements.get('est-box').hidden).toBe(true);
     expect(chart.state.yMode).toBe('abs');
     expect(chart.state.smooth).toBe(false);
+    expect(chart.state.logX).toBe(true);
     expect(chart.state.xMin).toBe(24605);
     expect(chart.state.xMax).toBe(36907);
     const cmpBody = elements.get('cmp-body');

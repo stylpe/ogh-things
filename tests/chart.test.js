@@ -103,22 +103,41 @@ function makeMockCanvas(label = 'main') {
 }
 
 describe('chart helpers', () => {
-  test('fmtFeedShort formats small and k-scale feed values', () => {
+  test('fmtFeedShort formats small, k-scale, and fine zoomed feed values', () => {
     expect(fmtFeedShort(0)).toBe('0');
     expect(fmtFeedShort(450)).toBe('450');
     expect(fmtFeedShort(1000)).toBe('1k');
     expect(fmtFeedShort(12500)).toBe('12.5k');
+    expect(fmtFeedShort(30050)).toBe('30,050');
+    expect(fmtFeedShort(30500)).toBe('30.5k');
     expect(fmtFeedShort(80000)).toBe('80k');
   });
 
-  test('computeNiceTicks returns ascending ticks in range for linear and log modes', () => {
+  test('computeNiceTicks returns dynamic ascending ticks in range for linear and log modes', () => {
     const lin = computeNiceTicks(0, MAX_BUDGET, false, MAX_BUDGET);
     expect(lin.length).toBeGreaterThanOrEqual(3);
     expect(lin[0]).toBeGreaterThanOrEqual(0);
     expect(lin[lin.length - 1]).toBeLessThanOrEqual(MAX_BUDGET);
 
-    const log = computeNiceTicks(1000, 30000, true, MAX_BUDGET);
-    expect(log).toEqual([1000, 3000, 10000, 30000]);
+    const logWide = computeNiceTicks(0, VERIFIED_MAX_BUDGET, true, MAX_BUDGET);
+    expect(logWide[0]).toBe(0);
+    expect(logWide).toContain(1000);
+    expect(logWide).toContain(10000);
+    expect(logWide).toContain(30000);
+    expect(logWide[logWide.length - 1]).toBeLessThanOrEqual(VERIFIED_MAX_BUDGET);
+
+    const logMed = computeNiceTicks(1000, 30000, true, MAX_BUDGET);
+    expect(logMed).toEqual([1000, 2000, 3000, 5000, 10000, 20000, 30000]);
+
+    const logNear = computeNiceTicks(24605, 36907, true, MAX_BUDGET);
+    expect(logNear.length).toBeGreaterThanOrEqual(5);
+    expect(logNear[0]).toBeGreaterThanOrEqual(24605);
+    expect(logNear[logNear.length - 1]).toBeLessThanOrEqual(36907);
+
+    const logTight = computeNiceTicks(30000, 30400, true, MAX_BUDGET);
+    expect(logTight.length).toBeGreaterThanOrEqual(4);
+    const tightLabels = logTight.map(fmtFeedShort);
+    expect(new Set(tightLabels).size).toBe(tightLabels.length);
   });
 });
 
@@ -169,9 +188,10 @@ describe('createChart rendering and interaction', () => {
       ResizeObserverCtor: undefined
     });
 
-    // Defaults to Absolute ATK + Exact
+    // Defaults to Absolute ATK + Exact + Log X
     expect(chart.state.yMode).toBe('abs');
     expect(chart.state.smooth).toBe(false);
+    expect(chart.state.logX).toBe(true);
     expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
     expect(legend.children.length).toBe(6);
     expect(legend.children[0].hidden).toBe(false);
