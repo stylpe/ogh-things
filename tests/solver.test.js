@@ -203,9 +203,11 @@ describe('strategies and metrics', () => {
   test('STRATEGIES includes all 5 strategies with verified-range averages', () => {
     const byId = Object.fromEntries(STRATEGIES.map((s) => [s.id, s]));
     expect(STRATEGIES.map((s) => s.id)).toEqual(['hull', 'b5k2', 'even', 'two', 'single']);
-    for (const s of STRATEGIES) {
-      expect(s.enabled).toBe(true);
-    }
+    expect(byId.hull.enabled).toBe(true);
+    expect(byId.b5k2.enabled).toBe(true);
+    expect(byId.even.enabled).toBe(true);
+    expect(byId.two.enabled).toBe(false);
+    expect(byId.single.enabled).toBe(false);
     const verAvg = (s) => (s.pref[VERIFIED_MAX_BUDGET + 1] - s.pref[0]) / (VERIFIED_MAX_BUDGET + 1);
     expect(verAvg(byId.hull)).toBeGreaterThan(verAvg(byId.b5k2));
     expect(verAvg(byId.b5k2)).toBeGreaterThan(verAvg(byId.even));
