@@ -11,7 +11,7 @@ import {
   fmt,
   solve
 } from '../public/js/solver.js';
-import { PLOT_PAD, computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
+import { PLOT_PAD, computeHeadToHead, computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
 
 function makeMockEl(id, extra = {}) {
   const listeners = new Map();
@@ -143,6 +143,46 @@ describe('chart helpers', () => {
     const tightLabels = logTight.map(fmtFeedShort);
     expect(new Set(tightLabels).size).toBe(tightLabels.length);
   });
+
+  test('computeHeadToHead uses inclusive ties and matches real verified vs extrapolated crossover', () => {
+    const empty = computeHeadToHead([], 3);
+    expect(empty.count).toBe(0);
+    expect(empty.byId.size).toBe(0);
+
+    // b=0: [10, 10, 10] -> ranks [1,1,1], lead [100,100,100]
+    // b=1: [20, 20, 10] -> ranks [1,1,3], lead [100,100,0]
+    // b=2: [20, 30, 10] -> ranks [2,1,3], lead [0,100,0]
+    const mk = (id, vals) => {
+      const prefAtk = new Float64Array(vals.length + 1);
+      for (let i = 0; i < vals.length; i++) prefAtk[i + 1] = prefAtk[i] + vals[i];
+      const absExactPts = vals.map((v, i) => (i > 0 && v !== vals[i - 1] ? { cost: i } : null)).filter(Boolean);
+      return { id, prefAtk, ownIsEst: new Uint8Array(vals.length), absExactPts };
+    };
+    const syn = computeHeadToHead([mk('a', [10, 20, 20]), mk('b', [10, 20, 30]), mk('c', [10, 10, 10])], 2);
+    expect([...syn.byId.get('a').rankArr]).toEqual([1, 1, 2]);
+    expect([...syn.byId.get('b').rankArr]).toEqual([1, 1, 1]);
+    expect([...syn.byId.get('c').rankArr]).toEqual([1, 3, 3]);
+    expect(syn.byId.get('a').leadPref[3]).toBe(200);
+    expect(syn.byId.get('b').leadPref[3]).toBe(300);
+    expect(syn.byId.get('c').leadPref[3]).toBe(100);
+
+    // Real default-enabled 3 strategies (hull, b5k2, even):
+    // Hull leads verified 0..86,475; 5x+2 overtakes Hull over extrapolated 86,476..364,635
+    const top3 = STRATEGIES.filter((s) => s.enabled);
+    const real = computeHeadToHead(top3, MAX_BUDGET);
+    const h = real.byId.get('hull');
+    const k = real.byId.get('b5k2');
+    const vCount = VERIFIED_MAX_BUDGET + 1;
+    const eStart = VERIFIED_MAX_BUDGET + 1;
+    const eCount = MAX_BUDGET - VERIFIED_MAX_BUDGET;
+
+    expect(h.leadPref[vCount] / vCount).toBeGreaterThan(k.leadPref[vCount] / vCount);
+    expect(h.rankPref[vCount] / vCount).toBeLessThan(k.rankPref[vCount] / vCount);
+    expect((k.leadPref[MAX_BUDGET + 1] - k.leadPref[eStart]) / eCount)
+      .toBeGreaterThan((h.leadPref[MAX_BUDGET + 1] - h.leadPref[eStart]) / eCount);
+    expect((k.rankPref[MAX_BUDGET + 1] - k.rankPref[eStart]) / eCount)
+      .toBeLessThan((h.rankPref[MAX_BUDGET + 1] - h.rankPref[eStart]) / eCount);
+  });
 });
 
 describe('createChart rendering and interaction', () => {
@@ -205,7 +245,7 @@ describe('createChart rendering and interaction', () => {
 
     chart.setBudget(30756);
 
-    for (const yMode of ['ceiling', 'eff', 'rel', 'abs']) {
+    for (const yMode of ['ceiling', 'eff', 'rel', 'abs', 'rank', 'lead']) {
       for (const smooth of [false, true]) {
         for (const logX of [false, true]) {
           for (const xMax of [VERIFIED_MAX_BUDGET, MAX_BUDGET]) {
@@ -224,6 +264,53 @@ describe('createChart rendering and interaction', () => {
         }
       }
     }
+
+    // Check head-to-head UI details: Optimal hidden, legend badges show # / % / off, tooltip formats cleanly
+    chart.state.yMode = 'rank';
+    chart.state.smooth = false;
+    chart.state.xMin = 0;
+    chart.state.xMax = VERIFIED_MAX_BUDGET;
+    chart.draw();
+    expect(legend.children[0].hidden).toBe(true);
+    expect(legend.children[1].children[2].textContent).toContain('#');
+    expect(legend.children[4].children[2].textContent).toBe('· off');
+    chart.updateTooltip(10000);
+    expect(tooltip.innerHTML).toContain('#1 ·');
+
+    chart.state.yMode = 'lead';
+    chart.draw();
+    expect(legend.children[0].hidden).toBe(true);
+    expect(legend.children[1].children[2].textContent).toContain('%');
+    expect(legend.children[4].children[2].textContent).toBe('· off');
+    chart.updateTooltip(10000);
+    expect(tooltip.innerHTML).toContain('% lead');
+
+    // Also test 1-enabled strategy in rank/lead modes
+    strategies[1].enabled = false;
+    strategies[2].enabled = false;
+    for (const yMode of ['rank', 'lead']) {
+      chart.state.yMode = yMode;
+      main.setMode(`oneEnabled/${yMode}`);
+      mini.setMode(`oneEnabled/${yMode}`);
+      chart.updateTooltip(10000);
+      chart.draw();
+    }
+    strategies[1].enabled = true;
+    strategies[2].enabled = true;
+
+    // Also test 0-enabled strategies in rank/lead modes
+    for (const s of strategies) s.enabled = false;
+    for (const yMode of ['rank', 'lead']) {
+      chart.state.yMode = yMode;
+      main.setMode(`zeroEnabled/${yMode}`);
+      mini.setMode(`zeroEnabled/${yMode}`);
+      chart.updateTooltip(10000);
+      chart.draw();
+      expect(tooltip.innerHTML).toContain('No strategies visible.');
+    }
+    strategies[0].enabled = true;
+    strategies[1].enabled = true;
+    strategies[2].enabled = true;
 
     // Exact repro from screenshot: ATK/Feed + Exact + Log X + 0..20k
     chart.state.yMode = 'eff';
@@ -264,6 +351,8 @@ describe('createChart rendering and interaction', () => {
     expect(main.texts).toContain('% of Smooth Ceiling');
     expect(main.texts).toContain('ATK / Feed');
     expect(main.texts).toContain('% of Optimal');
+    expect(main.texts).toContain('Rank (1st = best)');
+    expect(main.texts).toContain('% Time in Lead');
     expect(main.texts).toContain('Total Pet Feed (log scale)');
     expect(main.texts).toContain('Total Pet Feed');
     expect(mini.texts).toContain('Range');

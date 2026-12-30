@@ -79,6 +79,72 @@ function strokeSegmented(ctx, pts, yToPx) {
   ctx.setLineDash([]);
 }
 
+export function computeHeadToHead(enabledStrategies, maxBudget) {
+  const len = maxBudget + 1;
+  const anyEst = new Uint8Array(len);
+  const count = enabledStrategies.length;
+  const byId = new Map();
+  if (count === 0) return { byId, anyEst, count: 0 };
+
+  const rankArrs = enabledStrategies.map(() => new Uint8Array(len));
+  const rankPrefs = enabledStrategies.map(() => new Float64Array(len + 1));
+  const leadPrefs = enabledStrategies.map(() => new Float64Array(len + 1));
+  const atkTmp = new Float64Array(count);
+
+  for (let b = 0; b <= maxBudget; b++) {
+    let est = 0;
+    for (let i = 0; i < count; i++) {
+      const s = enabledStrategies[i];
+      atkTmp[i] = s.prefAtk[b + 1] - s.prefAtk[b];
+      if (s.ownIsEst && s.ownIsEst[b] === 1) est = 1;
+    }
+    anyEst[b] = est;
+    for (let i = 0; i < count; i++) {
+      const ai = atkTmp[i];
+      let strictlyBetter = 0;
+      for (let j = 0; j < count; j++) {
+        if (atkTmp[j] > ai) strictlyBetter++;
+      }
+      const r = 1 + strictlyBetter;
+      rankArrs[i][b] = r;
+      rankPrefs[i][b + 1] = rankPrefs[i][b] + r;
+      leadPrefs[i][b + 1] = leadPrefs[i][b] + (r === 1 ? 100 : 0);
+    }
+  }
+
+  const costSet = new Set();
+  for (const s of enabledStrategies) {
+    for (const pt of (s.absExactPts || [])) {
+      if (pt.cost > 0 && pt.cost <= maxBudget) costSet.add(pt.cost);
+    }
+  }
+  const costs = [...costSet].sort((a, b) => a - b);
+
+  for (let i = 0; i < count; i++) {
+    const rankArr = rankArrs[i];
+    const rankExactPts = [];
+    for (const c of costs) {
+      if (rankArr[c] !== rankArr[c - 1] || anyEst[c] !== anyEst[c - 1]) {
+        rankExactPts.push({
+          cost: c,
+          rankBefore: rankArr[c - 1],
+          rankAfter: rankArr[c],
+          isEstBefore: anyEst[c - 1] === 1,
+          isEstAfter: anyEst[c] === 1
+        });
+      }
+    }
+    byId.set(enabledStrategies[i].id, {
+      rankArr,
+      rankPref: rankPrefs[i],
+      leadPref: leadPrefs[i],
+      rankExactPts
+    });
+  }
+
+  return { byId, anyEst, count };
+}
+
 export function createChart({
   canvas,
   wrap,
@@ -126,13 +192,34 @@ export function createChart({
   let currentBudget = 0;
   let optLegendBtn = null;
   const legendAvgEls = new Map();
+  let h2hCacheKey = null;
+  let h2hCacheVal = null;
 
   const TITLES = {
     ceiling: 'ATK vs. Smooth Ceiling (% of Envelope)',
     eff: 'Cumulative Efficiency ((ATK − 90) / Feed)',
     rel: 'ATK Relative to Optimal (% of Optimal vs. Pet Feed)',
-    abs: 'Total ATK vs. Pet Feed'
+    abs: 'Total ATK vs. Pet Feed',
+    rank: 'Strategy Rank (Head-to-Head, Ties Inclusive)',
+    lead: 'Windowed % Time in Lead (Ties Inclusive)'
   };
+
+  const isHeadToHeadMode = (m = state.yMode) => m === 'rank' || m === 'lead';
+
+  function getHeadToHead(enabled) {
+    const key = enabled.map((s) => s.id).join(',');
+    if (key !== h2hCacheKey) {
+      h2hCacheKey = key;
+      h2hCacheVal = computeHeadToHead(enabled, maxBudget);
+    }
+    return h2hCacheVal;
+  }
+
+  function evalWindowAvg(prefArr, px, halfPx, pxToX) {
+    const b0 = Math.max(0, Math.min(maxBudget, Math.floor(pxToX(px - halfPx))));
+    const b1 = Math.max(b0 + 1, Math.min(maxBudget + 1, Math.ceil(pxToX(px + halfPx)) + 1));
+    return (prefArr[b1] - prefArr[b0]) / (b1 - b0);
+  }
 
   function getDefaultMax() {
     return state.fullRange ? maxBudget : verifiedMaxBudget;
@@ -192,26 +279,43 @@ export function createChart({
     if (rangeEl) {
       rangeEl.textContent = `${fmt(Math.round(state.xMin))} – ${fmt(Math.round(state.xMax))} feed`;
     }
-    if (optLegendBtn) optLegendBtn.hidden = state.yMode === 'rel';
+    if (optLegendBtn) optLegendBtn.hidden = state.yMode === 'rel' || isHeadToHeadMode();
   }
 
   function syncLegendAverages() {
     const x0 = Math.max(0, Math.min(maxBudget, Math.floor(state.xMin)));
     const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
     const count = x1 - x0 + 1;
+    const h2h = isHeadToHeadMode() ? getHeadToHead(strategies.filter((s) => s.enabled)) : null;
     for (const s of strategies) {
       const el = legendAvgEls.get(s.id);
       if (!el) continue;
-      const avg = (s.pref[x1 + 1] - s.pref[x0]) / count;
-      el.textContent = `· ${avg.toFixed(2)}%`;
+      if (h2h) {
+        const entry = h2h.byId.get(s.id);
+        if (!entry) {
+          el.textContent = '· off';
+        } else if (state.yMode === 'rank') {
+          const avgRank = (entry.rankPref[x1 + 1] - entry.rankPref[x0]) / count;
+          el.textContent = `· #${avgRank.toFixed(2)}`;
+        } else {
+          const avgLead = (entry.leadPref[x1 + 1] - entry.leadPref[x0]) / count;
+          el.textContent = `· ${avgLead.toFixed(1)}%`;
+        }
+      } else {
+        const avg = (s.pref[x1 + 1] - s.pref[x0]) / count;
+        el.textContent = `· ${avg.toFixed(2)}%`;
+      }
     }
   }
 
   function updateTooltip(budget) {
     const b = Math.max(0, Math.min(maxBudget, Math.round(budget)));
     const { best } = solve(b);
-    const { pad, cssW, xToPx } = getPlotMetrics();
+    const { pad, cssW, xToPx, pxToX } = getPlotMetrics();
     const enabled = strategies.filter((s) => s.enabled);
+    const isH2H = isHeadToHeadMode();
+    const h2h = isH2H ? getHeadToHead(enabled) : null;
+    const hx = xToPx(b);
 
     const rowsHtml = enabled.map((s) => {
       const r = s.evalAt(b);
@@ -219,9 +323,22 @@ export function createChart({
       const diff = r.atk - best.atk;
       const effStr = state.yMode === 'eff' && b > 0 ? `${((r.atk - baseAtk) / b).toFixed(3)}/f · ` : '';
       const est = r.lvs[0] > verifiedMaxLv ? ' <span class="warn">est.</span>' : '';
+      let prefix = '';
+      let detail = `(${effStr}${pct}% · ${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})`;
+      if (isH2H) {
+        const entry = h2h.byId.get(s.id);
+        const rRank = entry.rankArr[b];
+        if (state.yMode === 'rank') {
+          prefix = `#${rRank} · `;
+        } else {
+          const winLead = evalWindowAvg(entry.leadPref, hx, state.smooth ? 36 : 14, pxToX);
+          prefix = `${winLead.toFixed(0)}% lead · ${rRank === 1 ? 'Lead' : `#${rRank}`} · `;
+        }
+        detail = `(${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})`;
+      }
       return `<div class="tt-row">
         <span class="tt-name"><span class="legend-dot" style="background:${s.color}"></span>${s.name}</span>
-        <span class="mono">${fmt(r.atk)} <span class="muted">(${effStr}${pct}% · ${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span>${est}</span>
+        <span class="mono">${prefix}${fmt(r.atk)} <span class="muted">${detail}</span>${est}</span>
       </div>`;
     }).join('');
 
@@ -232,7 +349,6 @@ export function createChart({
       (rowsHtml || '<div class="muted">No strategies visible.</div>');
     tooltip.hidden = false;
 
-    const hx = xToPx(b);
     const tipW = tooltip.offsetWidth || 280;
     const maxLeft = Math.max(pad.left, cssW - tipW - pad.right);
     const rawLeft = hx + 14 + tipW > cssW - pad.right ? hx - tipW - 14 : hx + 14;
@@ -357,12 +473,27 @@ export function createChart({
     ctx.fillText('Range', pad.left - 8, pad.top + plotH / 2);
 
     const mode = state.yMode;
+    const isH2H = isHeadToHeadMode(mode);
     const stride = 3;
     const samplePxs = [];
     for (let i = 0; i < plotW; i += stride) samplePxs.push(pad.left + i);
     samplePxs.push(pad.left + plotW);
 
+    const enabled = strategies.filter((s) => s.enabled);
+    const h2h = isH2H ? getHeadToHead(enabled) : null;
+
     const buildMiniPts = (isOpt, s) => {
+      if (isH2H) {
+        const entry = h2h.byId.get(s.id);
+        const prefArr = mode === 'rank' ? entry.rankPref : entry.leadPref;
+        const halfPx = mode === 'rank' ? Math.max(2, stride / 2) : 18;
+        const pts = [];
+        for (const px of samplePxs) {
+          const bMid = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
+          pts.push([px, evalWindowAvg(prefArr, px, halfPx, pxToX), h2h.anyEst[bMid] === 1, bMid]);
+        }
+        return pts;
+      }
       const prefArr = mode === 'rel' ? s.pref : isOpt ? optPrefAtk : s.prefAtk;
       const estMask = isOpt ? optIsEst : mode === 'rel' || mode === 'ceiling' ? s.isEst : s.ownIsEst;
       const pts = [];
@@ -386,7 +517,6 @@ export function createChart({
       return pts;
     };
 
-    const enabled = strategies.filter((s) => s.enabled);
     const series = [];
     let minY = Infinity;
     let maxY = -Infinity;
@@ -401,7 +531,7 @@ export function createChart({
       }
     };
 
-    if (mode !== 'rel' && state.showOptimal) {
+    if (mode !== 'rel' && !isH2H && state.showOptimal) {
       const pts = buildMiniPts(true, null);
       track(pts);
       series.push({ color: '#e6e8ee', alpha: 0.75, width: 1.25, fill: mode === 'abs', pts });
@@ -409,13 +539,22 @@ export function createChart({
     for (const s of enabled) {
       const pts = buildMiniPts(false, s);
       track(pts);
-      series.push({ color: s.color, alpha: 0.35, width: 1, fill: false, pts });
+      series.push({ color: s.color, alpha: isH2H ? 0.55 : 0.35, width: 1, fill: false, pts });
     }
 
     let yMin;
     let yMax;
     let miniLogY = false;
-    if (mode === 'ceiling' || mode === 'rel') {
+    let yToPx;
+    if (mode === 'rank') {
+      const yTop = 0.75;
+      const yBot = Math.max(2, enabled.length) + 0.25;
+      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * plotH;
+    } else if (mode === 'lead') {
+      yMin = -6;
+      yMax = 106;
+      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
+    } else if (mode === 'ceiling' || mode === 'rel') {
       const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
       yMin = Number.isFinite(minY) ? Math.max(0, minY - 2) : 85;
       yMax = hi + Math.max(0.5, (hi - yMin) * 0.08);
@@ -437,13 +576,15 @@ export function createChart({
         yMax = maxY + span * 0.1;
       }
     }
-    const yToPx = miniLogY
-      ? (y) => {
-          const lMin = Math.log(yMin);
-          const lMax = Math.log(yMax);
-          return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
-        }
-      : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+    if (!yToPx) {
+      yToPx = miniLogY
+        ? (y) => {
+            const lMin = Math.log(yMin);
+            const lMax = Math.log(yMax);
+            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
+          }
+        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+    }
 
     ctx.save();
     ctx.beginPath();
@@ -519,9 +660,11 @@ export function createChart({
     ctx.clearRect(0, 0, cssW, cssH);
 
     const mode = state.yMode;
+    const isH2H = isHeadToHeadMode(mode);
     const x0 = Math.max(0, Math.min(maxBudget, Math.floor(state.xMin)));
     const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
     const enabled = strategies.filter((s) => s.enabled);
+    const h2h = isH2H ? getHeadToHead(enabled) : null;
     const seriesData = [];
     let minY = Infinity;
     let maxY = -Infinity;
@@ -537,6 +680,43 @@ export function createChart({
     };
 
     const buildSeriesPts = (isOpt, s) => {
+      if (mode === 'rank') {
+        const h = h2h.byId.get(s.id);
+        if (state.smooth) {
+          const pts = [];
+          const pxSteps = Math.max(1, Math.floor(plotW));
+          for (let i = 0; i <= pxSteps; i++) {
+            const px = pad.left + i;
+            const bRaw = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
+            pts.push([px, evalWindowAvg(h.rankPref, px, 12, pxToX), h2h.anyEst[bRaw] === 1, bRaw]);
+          }
+          return pts;
+        }
+        return buildExactPts(
+          h.rankExactPts,
+          x0,
+          x1,
+          h.rankArr[x0],
+          h.rankArr[x1],
+          h2h.anyEst[x0] === 1,
+          h2h.anyEst[x1] === 1,
+          'rankBefore',
+          'rankAfter',
+          xToPx
+        );
+      }
+      if (mode === 'lead') {
+        const h = h2h.byId.get(s.id);
+        const halfPx = state.smooth ? 36 : 14;
+        const pts = [];
+        const pxSteps = Math.max(1, Math.floor(plotW));
+        for (let i = 0; i <= pxSteps; i++) {
+          const px = pad.left + i;
+          const bRaw = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
+          pts.push([px, evalWindowAvg(h.leadPref, px, halfPx, pxToX), h2h.anyEst[bRaw] === 1, bRaw]);
+        }
+        return pts;
+      }
       const prefArr = mode === 'rel' ? s.pref : isOpt ? optPrefAtk : s.prefAtk;
       const estMask = isOpt ? optIsEst : mode === 'rel' || mode === 'ceiling' ? s.isEst : s.ownIsEst;
       if (state.smooth) {
@@ -577,7 +757,7 @@ export function createChart({
       return buildContinuousExactPts(list, evalAtk, estMask, x0, x1, mode, xToPx, pxToX);
     };
 
-    if (mode !== 'rel' && state.showOptimal) {
+    if (mode !== 'rel' && !isH2H && state.showOptimal) {
       const pts = buildSeriesPts(true, null);
       track(pts);
       seriesData.push({ color: '#e6e8ee', alpha: 0.75, pts });
@@ -586,14 +766,25 @@ export function createChart({
     for (const s of enabled) {
       const pts = buildSeriesPts(false, s);
       track(pts);
-      seriesData.push({ color: s.color, alpha: 0.5, pts });
+      seriesData.push({ color: s.color, alpha: isH2H ? 0.7 : 0.5, pts });
     }
 
     let yMin;
     let yMax;
     let yStep;
     let useLogY = false;
-    if (mode === 'ceiling' || mode === 'rel') {
+    let yToPx;
+    if (mode === 'rank') {
+      const K = Math.max(2, enabled.length);
+      const yTop = 0.75;
+      const yBot = K + 0.25;
+      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * plotH;
+    } else if (mode === 'lead') {
+      yMin = -4;
+      yMax = 104;
+      yStep = 25;
+      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
+    } else if (mode === 'ceiling' || mode === 'rel') {
       if (!Number.isFinite(minY)) minY = 90;
       const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
       const rawRange = Math.max(0.5, hi - minY);
@@ -631,20 +822,63 @@ export function createChart({
       titleEl.textContent = useLogY ? `${TITLES.eff} · log Y` : TITLES.eff;
     }
 
-    const yToPx = useLogY
-      ? (y) => {
-          const lMin = Math.log(yMin);
-          const lMax = Math.log(yMax);
-          return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
-        }
-      : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+    if (!yToPx) {
+      yToPx = useLogY
+        ? (y) => {
+            const lMin = Math.log(yMin);
+            const lMax = Math.log(yMax);
+            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
+          }
+        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+    }
 
     // Gridlines and Y labels
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     const isPct = mode === 'ceiling' || mode === 'rel';
-    if (useLogY) {
+    if (mode === 'rank') {
+      const ordinals = ['1st', '2nd', '3rd', '4th', '5th'];
+      const K = Math.max(2, enabled.length);
+      for (let r = 1; r <= K; r++) {
+        const py = yToPx(r);
+        ctx.strokeStyle = r === 1 ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
+        ctx.lineWidth = 1;
+        ctx.setLineDash(r === 1 ? [4, 4] : []);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#323846';
+        ctx.beginPath();
+        ctx.moveTo(pad.left - 3, py);
+        ctx.lineTo(pad.left, py);
+        ctx.stroke();
+        ctx.fillStyle = r === 1 ? '#e6e8ee' : '#8b93a7';
+        ctx.fillText(ordinals[r - 1] || `${r}th`, pad.left - 8, py);
+      }
+    } else if (mode === 'lead') {
+      for (const y of [0, 25, 50, 75, 100]) {
+        const py = yToPx(y);
+        const isRef = y === 100;
+        ctx.strokeStyle = isRef ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
+        ctx.lineWidth = 1;
+        ctx.setLineDash(isRef ? [4, 4] : []);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#323846';
+        ctx.beginPath();
+        ctx.moveTo(pad.left - 3, py);
+        ctx.lineTo(pad.left, py);
+        ctx.stroke();
+        ctx.fillStyle = isRef ? '#e6e8ee' : '#8b93a7';
+        ctx.fillText(`${y}%`, pad.left - 8, py);
+      }
+    } else if (useLogY) {
       const logCands = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 10];
       let lastPy = Infinity;
       for (const y of logCands) {
@@ -733,7 +967,9 @@ export function createChart({
       abs: 'Total ATK',
       ceiling: '% of Smooth Ceiling',
       eff: useLogY ? 'ATK / Feed (log)' : 'ATK / Feed',
-      rel: '% of Optimal'
+      rel: '% of Optimal',
+      rank: 'Rank (1st = best)',
+      lead: '% Time in Lead'
     };
     ctx.font = '600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
     ctx.fillStyle = '#9aa3b8';
@@ -805,14 +1041,23 @@ export function createChart({
       ctx.stroke();
 
       const b = Math.max(0, Math.min(maxBudget, Math.round(state.hoverBudget)));
-      if (mode !== 'rel' && state.showOptimal) {
+      if (mode !== 'rel' && !isH2H && state.showOptimal) {
         ctx.fillStyle = '#e6e8ee';
         ctx.beginPath();
         ctx.arc(hx, yToPx(transformAtk(mode, optAtk[b], b)), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
       for (const s of enabled) {
-        const yVal = transformAtk(mode, s.evalAt(b).atk, b);
+        let yVal;
+        if (mode === 'rank') {
+          const h = h2h.byId.get(s.id);
+          yVal = state.smooth ? evalWindowAvg(h.rankPref, hx, 12, pxToX) : h.rankArr[b];
+        } else if (mode === 'lead') {
+          const h = h2h.byId.get(s.id);
+          yVal = evalWindowAvg(h.leadPref, hx, state.smooth ? 36 : 14, pxToX);
+        } else {
+          yVal = transformAtk(mode, s.evalAt(b).atk, b);
+        }
         ctx.fillStyle = s.color;
         ctx.beginPath();
         ctx.arc(hx, yToPx(yVal), 3.5, 0, Math.PI * 2);

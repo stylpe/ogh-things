@@ -103,10 +103,16 @@
       <div class="ctrl-group">
         <label class="ctrl-label" for="chart-ymode">Y-Axis</label>
         <select id="chart-ymode" aria-label="Y-axis transform">
-          <option value="abs" selected>Absolute ATK</option>
-          <option value="ceiling">Smooth ceiling %</option>
-          <option value="eff">ATK / Feed</option>
-          <option value="rel">Relative %</option>
+          <optgroup label="Core">
+            <option value="abs" selected>Absolute ATK</option>
+            <option value="ceiling">Smooth ceiling %</option>
+            <option value="eff">ATK / Feed</option>
+            <option value="rel">Relative %</option>
+          </optgroup>
+          <optgroup label="Advanced">
+            <option value="rank">Strategy Rank</option>
+            <option value="lead">% Time in Lead</option>
+          </optgroup>
         </select>
       </div>
       <div class="seg-group" role="group" aria-label="Curve detail">
