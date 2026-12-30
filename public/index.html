@@ -4,14 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Overgeared Hero — Pet Feed Optimizer</title>
+  <link rel="icon" type="image/png" href="./assets/pet-feed.png">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <main>
-  <h1>Overgeared Hero Pet Feed Optimizer</h1>
+  <header class="page-head">
+    <h1 class="title-row">
+      <img class="px-icon" src="./assets/pet-feed.png" width="26" height="26" alt="" aria-hidden="true">
+      <span>Overgeared Hero Pet Feed Optimizer</span>
+    </h1>
+    <div class="pet-trio" aria-hidden="true">
+      <img class="px-icon pet-sprite" src="./assets/pet-dragon.png" width="40" height="40" alt="">
+      <img class="px-icon pet-sprite" src="./assets/pet-phoenix.png" width="40" height="40" alt="">
+      <img class="px-icon pet-sprite" src="./assets/pet-wolf.png" width="40" height="40" alt="">
+    </div>
+  </header>
 
   <section class="card tldr">
-    <div class="tldr-title">TL;DR — How to Level Your 3 Pets</div>
+    <div class="tldr-title">
+      <img class="px-icon" src="./assets/pet-slots.png" width="16" height="16" alt="" aria-hidden="true">
+      <span>TL;DR — How to Level Your 3 Pets</span>
+    </div>
     <ul>
       <li><strong>Easy no-reset rule (~99.1% optimal):</strong> Level all 3 pets evenly to <strong>Lv. 12</strong>, then push <strong>one pet 5 levels at a time</strong> to <span class="mono">17 → 22 → 27 → 32 → 37 → 42 → 47 → 52 etc</span>.</li>
       <li><strong>Why even leveling lags behind:</strong> Pet stats jump every 5 levels (Lv. <span class="mono">6, 11, 16, 21…</span>). Keeping all 3 pets strictly equal leaves you stuck right before those jumps. Pushing one pet at a time two levels past each jump grabs the cheap boosted levels before switching pets. <em>(For ~99.2% without resets, see the 0-Respec path below.)</em></li>
@@ -21,11 +35,17 @@
 
   <section class="card">
     <div class="input-row">
-      <label for="feed">Unspent Feed</label>
+      <label class="icon-label" for="feed">
+        <img class="px-icon" src="./assets/pet-feed.png" width="16" height="16" alt="" aria-hidden="true">
+        <span>Unspent Feed</span>
+      </label>
       <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
       <span class="feed-op" aria-hidden="true">+</span>
       <div class="lv-group">
-        <label for="pet1">Pet Levels</label>
+        <label class="icon-label" for="pet1">
+          <img class="px-icon" src="./assets/pet-slots.png" width="16" height="16" alt="" aria-hidden="true">
+          <span>Pet Levels</span>
+        </label>
         <input id="pet1" class="lv-in" type="number" min="1" max="56" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
         <input id="pet2" class="lv-in" type="number" min="1" max="56" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
         <input id="pet3" class="lv-in" type="number" min="1" max="56" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
@@ -35,19 +55,19 @@
 
     <div class="hero">
       <div class="stat">
-        <div class="k">Optimal Levels</div>
+        <div class="k"><img class="px-icon" src="./assets/pet-slots.png" width="14" height="14" alt="" aria-hidden="true"><span>Optimal Levels</span></div>
         <div class="v accent" id="opt-levels">—</div>
       </div>
       <div class="stat">
-        <div class="k">Total ATK</div>
+        <div class="k"><img class="px-icon" src="./assets/atk.png" width="14" height="14" alt="" aria-hidden="true"><span>Total ATK</span></div>
         <div class="v" id="opt-atk">—</div>
       </div>
       <div class="stat">
-        <div class="k">Total HP</div>
+        <div class="k"><img class="px-icon" src="./assets/hp.png" width="14" height="14" alt="" aria-hidden="true"><span>Total HP</span></div>
         <div class="v" id="opt-hp">—</div>
       </div>
       <div class="stat">
-        <div class="k">Feed Used / Left</div>
+        <div class="k"><img class="px-icon" src="./assets/pet-feed.png" width="14" height="14" alt="" aria-hidden="true"><span>Feed Used / Left</span></div>
         <div class="v" id="opt-cost">—</div>
       </div>
     </div>
@@ -155,6 +175,13 @@
       </table>
     </details>
   </section>
+
+  <footer class="site-footer">
+    Unofficial fan-made tool using assets from the
+    <a href="https://overgearedhero.com/en/notice/fan-kit-release-notice/" target="_blank" rel="noopener noreferrer">Overgeared Hero Fan Kit</a>.
+    Not affiliated with or endorsed by 5minlab Corp. Non-commercial use only.<br>
+    © 5minlab Corp. All rights reserved.
+  </footer>
 </main>
 <script type="module" src="./js/main.js"></script>
 </body>

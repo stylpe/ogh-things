@@ -111,10 +111,23 @@ describe('public/index.html integrity', () => {
   });
 
   test('preserves editorial text updates verbatim', () => {
-    expect(html).toContain('<h1>Overgeared Hero Pet Feed Optimizer</h1>');
+    expect(html).toContain('Overgeared Hero Pet Feed Optimizer');
     expect(html).toContain('52 etc');
     expect(html).toContain('./styles.css');
     expect(html).toContain('./js/main.js');
+  });
+
+  test('includes Fan Kit favicon, valid asset paths, and mandatory copyright notice', () => {
+    expect(html).toContain('<link rel="icon" type="image/png" href="./assets/pet-feed.png">');
+    expect(html).toContain('© 5minlab Corp. All rights reserved.');
+    expect(html).toContain('Unofficial fan-made tool');
+
+    const assetRefs = new Set([...html.matchAll(/\.\/assets\/([A-Za-z0-9._-]+\.png)/g)].map((m) => m[1]));
+    expect(assetRefs.size).toBeGreaterThanOrEqual(7);
+    for (const file of assetRefs) {
+      const assetPath = new URL(`../public/assets/${file}`, import.meta.url);
+      expect(fs.existsSync(assetPath)).toBe(true);
+    }
   });
 });
 
