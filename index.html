@@ -1,0 +1,1329 @@
+<!DOCTYPE html>
+
+<!--
+================================================================================
+AI AGENT BRIEFER: Overgeared Hero — 3-Pet Feed Optimizer
+================================================================================
+
+PURPOSE & ARCHITECTURE
+- Single-file, zero-dependency static web app hosted on Cloudflare R2/Pages.
+- Preserve constraints unless explicitly asked otherwise: single HTML file,
+  no build step, no external CDNs/fonts/libraries, plain dark theme.
+- Persists unspent feed (`ogh_pet_feed`) and current pet levels
+  (`ogh_pet_levels`) in localStorage.
+
+GAME MECHANICS & INVARIANTS
+- Game: Overgeared Hero (mobile).
+- All top-tier pets share an identical stat and upgrade cost curve.
+- Resetting a pet to Lv. 1 refunds 100% of pet feed for free, so optimization
+  is purely over total available feed budget B across 3 pets.
+- Exact 5:1 stat ratio: HP = 5 * ATK at every level. Maximizing total ATK
+  simultaneously maximizes total HP.
+- UI display quirk: starting at Lv. 37, the in-game UI truncates HP to one
+  decimal place (e.g., 10,350 displays as "10.3K"). Always derive HP as ATK * 5.
+
+DATA MODEL (`RAW` array in <script>)
+- `RAW[i]` = [atk, costToNextLevel] for level (i + 1).
+- Currently verified: Lv. 1..56 (extracted from gameplay video, 2026-12-30).
+- Observed curve patterns (useful for sanity-checking new captures, NOT for
+  blind extrapolation):
+  * ATK/lv is constant in 5-level blocks and jumps at every (5k + 1) level.
+  * Upgrade cost increases linearly in 10-level blocks after Lv. 10:
+    +10/lv (10..20), +20/lv (20..30), +40/lv (30..40), +70/lv (40..50),
+    +110/lv (50..56).
+- Do NOT append extrapolated/unverified levels to `RAW` unless explicitly
+  requested (and if added, clearly flag them as estimated in the UI).
+
+SOLVER DESIGN & TRADEOFFS
+- Runs an exhaustive sweep over unordered triples (i >= j >= k) once at
+  startup to build the Pareto-optimal `BREAKPOINTS` frontier sorted by
+  ascending feed cost.
+- Why: marginal efficiency (dATK / feed) forms a 5-level sawtooth (troughs at
+  multiples of 5, spikes at 5k + 1), which traps greedy/even-split heuristics
+  in suboptimal local minima and strands leftover feed.
+- Tie-breaking order:
+  1. Maximum total ATK
+  2. Minimum total feed cost (preserve leftover feed)
+  3. Minimum level spread (i - k)
+- `solve(budget)` binary-searches `BREAKPOINTS` in O(log M) for both `best`
+  and `next`, keeping tie-breaking consistent and using one source of truth
+  for the optimizer and the Breakpoints table.
+- Startup complexity: C(N + 2, 3) iterations. At N = 56 this is ~30,856
+  iterations (<1 ms). If `RAW` is ever expanded past ~200 levels, consider
+  replacing the triple loop with two-pointer / DP pruning.
+- Zero-respec strategies (`No-respec (Hull)` from the upper concave hull of
+  single-pet `(cumCost, ATK)` and `No-respec (5k+2)` block pushing) are built
+  dynamically from `LEVELS` as monotonic step tables and compared against
+  `BREAKPOINTS` via an inline HiDPI `<canvas>` plot (no CDN/chart libraries,
+  preserving the single-file offline constraint).
+
+HOW TO EXTEND
+1. Adding verified levels (Lv. 57+):
+   - Append `[atk, costToNextLevel]` pairs to `RAW`.
+   - Update hardcoded "Lv. 1–56" labels in `.sub`, `<details><summary>`, and
+     `#cap-box` (or compute dynamically from `LEVELS.length`).
+2. Supporting N != 3 pets or different pet tiers:
+   - If pet tiers diverge in curve, replace the single `RAW` array with named
+     curve presets and run bounded knapsack / DP over the selected pet slots.
+3. Code style:
+   - Comment *why* decisions were made or what was discarded, not *what*
+     self-evident code does.
+================================================================================
+-->
+
+<html lang="en">
+<head>
+
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overgeared Hero — Pet Feed Optimizer</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #171a21;
+      --border: #262b36;
+      --text: #e6e8ee;
+      --muted: #8b93a7;
+      --accent: #6ea8fe;
+      --good: #4ade80;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: 0.9rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .input-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    label { font-weight: 600; font-size: 0.9rem; }
+    input[type="number"] {
+      width: 118px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font: 600 1.05rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    input[type="number"]:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .lv-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    input[type="number"].lv-in {
+      width: 64px;
+      padding: 9px 8px;
+      text-align: center;
+    }
+    .feed-op {
+      color: var(--muted);
+      font-weight: 700;
+      user-select: none;
+    }
+    .total-pill {
+      margin-left: auto;
+      font: 600 0.95rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    button {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font: 500 0.85rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    .hero {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .stat {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .stat .k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat .v {
+      font: 700 1.35rem/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .accent { color: var(--accent); }
+    .good { color: var(--good); }
+    .warn { color: var(--warn); }
+    .muted { color: var(--muted); }
+    .note {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg);
+      border-left: 3px solid var(--accent);
+      font-size: 0.9rem;
+    }
+    .note.warn-box { border-left-color: var(--warn); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+    }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    details summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+    details[open] summary { color: var(--text); margin-bottom: 10px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .bp-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      font-size: 0.85rem;
+    }
+    .table-scroll {
+      position: relative;
+      max-height: 480px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .table-scroll thead th {
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+      z-index: 1;
+      box-shadow: inset 0 -1px 0 var(--border);
+    }
+    .legend-swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      background: rgba(251, 191, 36, 0.25);
+      border-left: 2px solid var(--warn);
+      vertical-align: -1px;
+      margin-right: 5px;
+    }
+    tr.uneven-bp td {
+      background: rgba(251, 191, 36, 0.08);
+    }
+    tr.uneven-bp td:first-child {
+      box-shadow: inset 3px 0 0 rgba(251, 191, 36, 0.65);
+    }
+    tr.active-bp td {
+      background: rgba(110, 168, 254, 0.16);
+    }
+    tr.active-bp td:first-child {
+      box-shadow: inset 3px 0 0 var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .chart-title { font-weight: 600; font-size: 0.95rem; }
+    .chart-controls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(110, 168, 254, 0.12);
+    }
+    .chart-legend {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .legend-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      font-size: 0.8rem;
+      border-radius: 999px;
+    }
+    .legend-btn.off { opacity: 0.42; }
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .chart-wrap {
+      position: relative;
+      width: 100%;
+      height: 270px;
+    }
+    #strat-chart {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .chart-tooltip {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      pointer-events: none;
+      background: rgba(15, 17, 21, 0.95);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      min-width: 210px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      z-index: 5;
+    }
+    .chart-tooltip .tt-head {
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--text);
+    }
+    .chart-tooltip .tt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+    .chart-tooltip .tt-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chart-foot {
+      margin-top: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .tldr {
+      padding: 12px 16px;
+      border-left: 3px solid var(--accent);
+    }
+    .tldr-title {
+      color: var(--accent);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin: 0 0 6px;
+    }
+    .tldr ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.88rem;
+    }
+    .tldr li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Overgeared Hero Pet Feed Optimizer</h1>
+
+  <section class="card tldr">
+    <div class="tldr-title">TL;DR — How to Level Your 3 Pets</div>
+    <ul>
+      <li><strong>Easy no-reset rule (~99.1% optimal):</strong> Level all 3 pets evenly to <strong>Lv. 12</strong>, then push <strong>one pet 5 levels at a time</strong> to <span class="mono">17 → 22 → 27 → 32 → 37 → 42 → 47 → 52 etc</span>.</li>
+      <li><strong>Why even leveling lags behind:</strong> Pet stats jump every 5 levels (Lv. <span class="mono">6, 11, 16, 21…</span>). Keeping all 3 pets strictly equal leaves you stuck right before those jumps. Pushing one pet at a time two levels past each jump grabs the cheap boosted levels before switching pets. <em>(For ~99.2% without resets, see the 0-Respec path below.)</em></li>
+      <li><strong>When to actually reset:</strong> While resets refund 100% of feed for free, constant min-maxing only averages ~1% extra stats. Mostly worth doing if you're stuck on a stage right around <strong>Lv. 15, 20, 30, 40, or 50</strong>. Enter your total feed below for the exact best split.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <div class="input-row">
+      <label for="feed">Unspent Feed</label>
+      <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
+      <span class="feed-op" aria-hidden="true">+</span>
+      <div class="lv-group">
+        <label for="pet1">Pet Levels</label>
+        <input id="pet1" class="lv-in" type="number" min="1" max="56" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
+        <input id="pet2" class="lv-in" type="number" min="1" max="56" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
+        <input id="pet3" class="lv-in" type="number" min="1" max="56" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
+      </div>
+      <span class="total-pill"><span class="muted">=</span> <span class="accent" id="total-feed">—</span> <span class="muted">total</span></span>
+    </div>
+
+    <div class="hero">
+      <div class="stat">
+        <div class="k">Optimal Levels</div>
+        <div class="v accent" id="opt-levels">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Total ATK</div>
+        <div class="v" id="opt-atk">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Total HP</div>
+        <div class="v" id="opt-hp">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Feed Used / Left</div>
+        <div class="v" id="opt-cost">—</div>
+      </div>
+    </div>
+
+    <div id="next-box" class="note"></div>
+    <div id="cap-box" class="note warn-box" hidden></div>
+  </section>
+
+  <section class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Strategy</th>
+          <th>Levels</th>
+          <th>ATK</th>
+          <th>HP</th>
+          <th>Used</th>
+          <th>vs. Optimal</th>
+        </tr>
+      </thead>
+      <tbody id="cmp-body"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="chart-head">
+      <span class="chart-title">ATK Relative to Optimal (% of Optimal vs. Pet Feed)</span>
+      <div class="chart-controls">
+        <button type="button" id="btn-smooth" class="active">Smooth</button>
+        <button type="button" id="btn-exact">Exact</button>
+        <button type="button" id="btn-log">Log X</button>
+        <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
+      </div>
+    </div>
+    <div class="chart-legend" id="chart-legend"></div>
+    <div class="chart-wrap" id="chart-wrap">
+      <canvas id="strat-chart"></canvas>
+      <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+    </div>
+    <div class="chart-foot">Drag horizontally to zoom · Double-click to reset · Hover always shows exact values.</div>
+  </section>
+
+  <section class="card">
+    <details id="hull-details">
+      <summary id="hull-summary">0-Respec Upgrade Path (Concave Hull)</summary>
+      <p class="muted" style="margin: 0 0 10px; font-size: 0.85rem;">
+        Mathematically optimal zero-respec order derived from the upper concave hull of single-pet ATK vs. feed.
+        Level evenly across +1 steps; across multi-level jumps, push one pet all the way to the target before starting the next.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Phase</th>
+            <th>Rule</th>
+            <th>Target</th>
+            <th>End Feed</th>
+            <th>End ATK</th>
+          </tr>
+        </thead>
+        <tbody id="hull-body"></tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="card">
+    <details id="bp-details">
+      <summary id="bp-summary">All Breakpoints</summary>
+      <div class="bp-bar">
+        <span class="muted" id="bp-legend"></span>
+        <button type="button" id="bp-jump">Jump to current</button>
+      </div>
+      <div class="table-scroll" id="bp-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Feed</th>
+              <th>Levels</th>
+              <th>ATK</th>
+              <th>HP</th>
+              <th>ΔFeed</th>
+              <th>ΔATK</th>
+            </tr>
+          </thead>
+          <tbody id="bp-body"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Full Stat &amp; Cost Table (Lv. 1–56)</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Lv</th>
+            <th>ATK</th>
+            <th>HP</th>
+            <th>Next Cost</th>
+            <th>Cum. Cost</th>
+            <th>ΔATK / Feed</th>
+          </tr>
+        </thead>
+        <tbody id="ref-body"></tbody>
+      </table>
+    </details>
+  </section>
+</main>
+
+<script>
+  // [atk, costToNextLevel] for Lv. 1..56. Append new pairs here as higher levels are verified.
+  const RAW = [
+    [30, 1], [36, 2], [42, 4], [48, 6], [54, 9],
+    [66, 12], [78, 16], [90, 20], [102, 25], [114, 30],
+    [132, 40], [150, 50], [168, 60], [186, 70], [204, 80],
+    [240, 90], [276, 100], [312, 110], [348, 120], [384, 130],
+    [444, 150], [504, 170], [564, 190], [624, 210], [684, 230],
+    [768, 250], [852, 270], [936, 290], [1020, 310], [1104, 330],
+    [1230, 370], [1356, 410], [1482, 450], [1608, 490], [1734, 530],
+    [1902, 570], [2070, 610], [2238, 650], [2406, 690], [2574, 730],
+    [2808, 800], [3042, 870], [3276, 940], [3510, 1010], [3744, 1080],
+    [4050, 1150], [4356, 1220], [4662, 1290], [4968, 1360], [5274, 1430],
+    [5712, 1540], [6150, 1650], [6588, 1760], [7026, 1870], [7464, 1980],
+    [8034, 2090]
+  ];
+
+  let cum = 0;
+  const LEVELS = RAW.map(([atk, nextCost], i) => {
+    const row = { lv: i + 1, atk, hp: atk * 5, nextCost, cumCost: cum };
+    cum += nextCost;
+    return row;
+  });
+  const MAX_BUDGET = LEVELS[LEVELS.length - 1].cumCost * 3;
+  const fmt = (n) => n.toLocaleString('en-US');
+
+  // Exhaustive sweep over unordered triples (i >= j >= k) once at startup (~31k iterations, <1ms)
+  // avoids greedy heuristics trapped by the 5-level sawtooth efficiency curve and gives both
+  // solve() and the Breakpoints panel a single Pareto-optimal source of truth.
+  function buildBreakpoints() {
+    const n = LEVELS.length;
+    const byCost = new Map();
+
+    for (let i = 0; i < n; i++) {
+      const ci = LEVELS[i].cumCost;
+      const ai = LEVELS[i].atk;
+
+      for (let j = 0; j <= i; j++) {
+        const cij = ci + LEVELS[j].cumCost;
+        const aij = ai + LEVELS[j].atk;
+
+        for (let k = 0; k <= j; k++) {
+          const cost = cij + LEVELS[k].cumCost;
+          const atk = aij + LEVELS[k].atk;
+          const spread = i - k;
+          const cur = byCost.get(cost);
+
+          // Strict < preserves original loop-order tie-breaking when ATK and spread match.
+          if (!cur || atk > cur.atk || (atk === cur.atk && spread < cur.spread)) {
+            byCost.set(cost, { atk, cost, spread, lvs: [i + 1, j + 1, k + 1] });
+          }
+        }
+      }
+    }
+
+    const bps = [];
+    let maxAtk = -1;
+    const costs = [...byCost.keys()].sort((a, b) => a - b);
+    for (const c of costs) {
+      const r = byCost.get(c);
+      if (r.atk > maxAtk) {
+        bps.push(r);
+        maxAtk = r.atk;
+      }
+    }
+    return bps;
+  }
+
+  const BREAKPOINTS = buildBreakpoints();
+
+  function solve(budget) {
+    let lo = 0;
+    let hi = BREAKPOINTS.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (BREAKPOINTS[mid].cost <= budget) lo = mid;
+      else hi = mid - 1;
+    }
+    return { best: BREAKPOINTS[lo], next: BREAKPOINTS[lo + 1] || null, idx: lo };
+  }
+
+  function lookupStep(steps, budget) {
+    let lo = 0;
+    let hi = steps.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (steps[mid].cost <= budget) lo = mid;
+      else hi = mid - 1;
+    }
+    return steps[lo];
+  }
+
+  function makeStep(cur) {
+    return {
+      cost: LEVELS[cur[0]].cumCost + LEVELS[cur[1]].cumCost + LEVELS[cur[2]].cumCost,
+      atk: LEVELS[cur[0]].atk + LEVELS[cur[1]].atk + LEVELS[cur[2]].atk,
+      lvs: [cur[0] + 1, cur[1] + 1, cur[2] + 1]
+    };
+  }
+
+  function buildHullData() {
+    const n = LEVELS.length;
+    const hull = [];
+    for (let i = 0; i < n; i++) {
+      const p = { lv: i, x: LEVELS[i].cumCost, y: LEVELS[i].atk };
+      while (hull.length >= 2) {
+        const a = hull[hull.length - 2];
+        const b = hull[hull.length - 1];
+        if ((b.y - a.y) * (p.x - b.x) <= (p.y - b.y) * (b.x - a.x)) hull.pop();
+        else break;
+      }
+      hull.push(p);
+    }
+
+    const cur = [0, 0, 0];
+    const steps = [makeStep(cur)];
+    const phases = [];
+
+    for (let h = 1; h < hull.length; h++) {
+      const prevLv = hull[h - 1].lv;
+      const target = hull[h].lv;
+      const startCost = steps[steps.length - 1].cost;
+      const isEvenStep = target - prevLv === 1;
+
+      for (let slot = 0; slot < 3; slot++) {
+        while (cur[slot] < target) {
+          cur[slot]++;
+          steps.push(makeStep(cur));
+        }
+      }
+
+      const endStep = steps[steps.length - 1];
+      const mode = isEvenStep ? 'Even by 1' : '1 pet at a time';
+      if (isEvenStep && phases.length > 0 && phases[phases.length - 1].mode === 'Even by 1') {
+        const last = phases[phases.length - 1];
+        last.endLv = target + 1;
+        last.endCost = endStep.cost;
+        last.endAtk = endStep.atk;
+      } else {
+        phases.push({
+          startLv: prevLv + 1,
+          endLv: target + 1,
+          mode,
+          startCost,
+          endCost: endStep.cost,
+          endAtk: endStep.atk
+        });
+      }
+    }
+
+    return { steps, phases };
+  }
+
+  function buildBlock5k2Steps() {
+    const n = LEVELS.length;
+    const cur = [0, 0, 0];
+    const steps = [makeStep(cur)];
+    const evenCap = Math.min(11, n - 1); // Lv. 12 is 0-indexed 11
+
+    while (cur[2] < evenCap) {
+      if (cur[2] < cur[1]) cur[2]++;
+      else if (cur[1] < cur[0]) cur[1]++;
+      else cur[0]++;
+      steps.push(makeStep(cur));
+    }
+
+    const milestones = [];
+    for (let lv = 17; lv <= n; lv += 5) milestones.push(lv - 1);
+    if (milestones.length === 0 || milestones[milestones.length - 1] !== n - 1) {
+      milestones.push(n - 1);
+    }
+    for (const target of milestones) {
+      for (let slot = 0; slot < 3; slot++) {
+        while (cur[slot] < target) {
+          cur[slot]++;
+          steps.push(makeStep(cur));
+        }
+      }
+    }
+    return steps;
+  }
+
+  function buildEvenSteps() {
+    const n = LEVELS.length;
+    const cur = [0, 0, 0];
+    const steps = [makeStep(cur)];
+    while (cur[0] < n - 1 || cur[1] < n - 1 || cur[2] < n - 1) {
+      if (cur[2] < cur[1]) cur[2]++;
+      else if (cur[1] < cur[0]) cur[1]++;
+      else cur[0]++;
+      steps.push(makeStep(cur));
+    }
+    return steps;
+  }
+
+  function buildSingleSteps() {
+    const steps = [];
+    for (let i = 0; i < LEVELS.length; i++) steps.push(makeStep([i, 0, 0]));
+    return steps;
+  }
+
+  const { steps: HULL_STEPS, phases: HULL_PHASES } = buildHullData();
+  const BLOCK5K2_STEPS = buildBlock5k2Steps();
+  const EVEN_STEPS = buildEvenSteps();
+  const SINGLE_STEPS = buildSingleSteps();
+
+  function solveEven(budget) {
+    return lookupStep(EVEN_STEPS, budget);
+  }
+
+  function solveSingle(budget) {
+    return lookupStep(SINGLE_STEPS, budget);
+  }
+
+  // Precompute exact per-budget optimum and prefix sums once (~2ms) so both legend averages
+  // and pixel-window smoothing run in O(1) per sample.
+  const OPT_ATK = new Int32Array(MAX_BUDGET + 1);
+  let _bpCursor = 0;
+  for (let b = 0; b <= MAX_BUDGET; b++) {
+    while (_bpCursor + 1 < BREAKPOINTS.length && BREAKPOINTS[_bpCursor + 1].cost <= b) _bpCursor++;
+    OPT_ATK[b] = BREAKPOINTS[_bpCursor].atk;
+  }
+
+  const STRATEGIES = [
+    { id: 'hull', name: 'No-respec (Hull)', color: '#4ade80', steps: HULL_STEPS, enabled: true },
+    { id: 'b5k2', name: 'No-respec (5k+2)', color: '#6ea8fe', steps: BLOCK5K2_STEPS, enabled: true },
+    { id: 'even', name: 'Even split', color: '#fbbf24', steps: EVEN_STEPS, enabled: true },
+    { id: 'single', name: 'Single maxed', color: '#f87171', steps: SINGLE_STEPS, enabled: false }
+  ];
+
+  const bpCostSet = new Set(BREAKPOINTS.map((bp) => bp.cost));
+  for (const s of STRATEGIES) {
+    const pref = new Float64Array(MAX_BUDGET + 2);
+    let si = 0;
+    for (let b = 0; b <= MAX_BUDGET; b++) {
+      while (si + 1 < s.steps.length && s.steps[si + 1].cost <= b) si++;
+      pref[b + 1] = pref[b] + (s.steps[si].atk / OPT_ATK[b]) * 100;
+    }
+    s.pref = pref;
+    s.avgPct = pref[MAX_BUDGET + 1] / (MAX_BUDGET + 1);
+
+    const costSet = new Set(bpCostSet);
+    for (const st of s.steps) costSet.add(st.cost);
+    const critCosts = [...costSet].sort((a, b) => a - b);
+    s.exactPts = critCosts.map((cost) => {
+      const pctAfter = (lookupStep(s.steps, cost).atk / OPT_ATK[cost]) * 100;
+      const pctBefore = cost === 0
+        ? pctAfter
+        : (lookupStep(s.steps, cost - 1).atk / OPT_ATK[cost - 1]) * 100;
+      return { cost, pctBefore, pctAfter };
+    });
+  }
+
+  const hullBody = document.getElementById('hull-body');
+  document.getElementById('hull-summary').textContent =
+    `0-Respec Upgrade Path (Concave Hull, ${HULL_PHASES.length} phases)`;
+  hullBody.innerHTML = HULL_PHASES.map((p) => `<tr>
+    <td class="mono">Lv. ${p.startLv} → ${p.endLv}</td>
+    <td class="muted">${p.mode}</td>
+    <td class="mono">${p.endLv} / ${p.endLv} / ${p.endLv}</td>
+    <td class="mono">${fmt(p.endCost)}</td>
+    <td class="mono">${fmt(p.endAtk)}</td>
+  </tr>`).join('');
+
+  let activeHullIdx = -1;
+  function syncActiveHullPhase(budget) {
+    let idx = HULL_PHASES.findIndex((p) => budget < p.endCost);
+    if (idx === -1) idx = HULL_PHASES.length - 1;
+    if (idx === activeHullIdx) return;
+    if (activeHullIdx >= 0 && hullBody.children[activeHullIdx]) {
+      hullBody.children[activeHullIdx].classList.remove('active-bp');
+    }
+    if (hullBody.children[idx]) {
+      hullBody.children[idx].classList.add('active-bp');
+    }
+    activeHullIdx = idx;
+  }
+
+  const chartLegend = document.getElementById('chart-legend');
+  const chartWrap = document.getElementById('chart-wrap');
+  const chartCanvas = document.getElementById('strat-chart');
+  const chartTooltip = document.getElementById('chart-tooltip');
+  const btnSmooth = document.getElementById('btn-smooth');
+  const btnExact = document.getElementById('btn-exact');
+  const btnLog = document.getElementById('btn-log');
+  const btnResetZoom = document.getElementById('btn-reset-zoom');
+
+  const chartState = {
+    smooth: true,
+    logX: false,
+    xMin: 0,
+    xMax: MAX_BUDGET,
+    hoverBudget: null,
+    dragStartX: null,
+    dragCurX: null
+  };
+  const LOG_K = 100;
+  let currentBudget = 0;
+
+  const fmtFeedShort = (n) => {
+    if (n === 0) return '0';
+    if (n >= 1000) {
+      const k = n / 1000;
+      return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}k`;
+    }
+    return String(Math.round(n));
+  };
+
+  function getPlotMetrics() {
+    const pad = { top: 14, right: 14, bottom: 26, left: 44 };
+    const cssW = chartWrap.clientWidth || 680;
+    const cssH = chartWrap.clientHeight || 270;
+    const plotW = Math.max(1, cssW - pad.left - pad.right);
+    const plotH = Math.max(1, cssH - pad.top - pad.bottom);
+    const tMin = chartState.logX ? Math.log(chartState.xMin + LOG_K) : chartState.xMin;
+    const tMax = chartState.logX ? Math.log(chartState.xMax + LOG_K) : chartState.xMax;
+    const tSpan = Math.max(1e-6, tMax - tMin);
+    const xToPx = (b) => {
+      const t = chartState.logX ? Math.log(Math.max(0, b) + LOG_K) : b;
+      return pad.left + ((t - tMin) / tSpan) * plotW;
+    };
+    const pxToX = (px) => {
+      const frac = Math.max(0, Math.min(1, (px - pad.left) / plotW));
+      const t = tMin + frac * tSpan;
+      const b = chartState.logX ? Math.exp(t) - LOG_K : t;
+      return Math.max(chartState.xMin, Math.min(chartState.xMax, b));
+    };
+    return { pad, cssW, cssH, plotW, plotH, xToPx, pxToX };
+  }
+
+  function renderChartLegend() {
+    chartLegend.innerHTML = '';
+    for (const s of STRATEGIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `legend-btn${s.enabled ? '' : ' off'}`;
+      btn.innerHTML = `<span class="legend-dot" style="background:${s.color}"></span>` +
+        `${s.name} <span class="muted">· ${s.avgPct.toFixed(2)}%</span>`;
+      btn.addEventListener('click', () => {
+        s.enabled = !s.enabled;
+        btn.classList.toggle('off', !s.enabled);
+        if (chartState.hoverBudget !== null) updateTooltip(chartState.hoverBudget);
+        drawChart();
+      });
+      chartLegend.appendChild(btn);
+    }
+  }
+
+  function computeNiceTicks(xMin, xMax, logX) {
+    if (logX) {
+      const cands = [0, 100, 300, 1000, 3000, 10000, 30000, 80000, MAX_BUDGET];
+      return cands.filter((c) => c >= xMin && c <= xMax);
+    }
+    const span = Math.max(1, xMax - xMin);
+    const rough = span / 6;
+    const pow = Math.pow(10, Math.floor(Math.log10(rough)));
+    const mult = rough / pow;
+    const step = mult <= 1 ? pow : mult <= 2 ? 2 * pow : mult <= 5 ? 5 * pow : 10 * pow;
+    const ticks = [];
+    let v = Math.ceil(xMin / step) * step;
+    while (v <= xMax) {
+      ticks.push(v);
+      v += step;
+    }
+    return ticks;
+  }
+
+  function drawChart() {
+    const ctx = chartCanvas.getContext('2d');
+    if (!ctx) return;
+    const { pad, cssW, cssH, plotW, plotH, xToPx, pxToX } = getPlotMetrics();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    chartCanvas.width = Math.round(cssW * dpr);
+    chartCanvas.height = Math.round(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const enabled = STRATEGIES.filter((s) => s.enabled);
+    const seriesData = [];
+    let minY = Infinity;
+
+    for (const s of enabled) {
+      if (chartState.smooth) {
+        const pts = [];
+        const pxSteps = Math.max(1, Math.floor(plotW));
+        for (let i = 0; i <= pxSteps; i++) {
+          const px = pad.left + i;
+          const b0 = Math.max(0, Math.min(MAX_BUDGET, Math.floor(pxToX(px - 6))));
+          const b1 = Math.max(b0 + 1, Math.min(MAX_BUDGET + 1, Math.ceil(pxToX(px + 6)) + 1));
+          const y = (s.pref[b1] - s.pref[b0]) / (b1 - b0);
+          if (y < minY) minY = y;
+          pts.push([px, y]);
+        }
+        seriesData.push({ s, pts });
+      } else {
+        const x0 = Math.max(0, Math.min(MAX_BUDGET, Math.floor(chartState.xMin)));
+        const x1 = Math.max(x0, Math.min(MAX_BUDGET, Math.floor(chartState.xMax)));
+        const startY = (lookupStep(s.steps, x0).atk / OPT_ATK[x0]) * 100;
+        if (startY < minY) minY = startY;
+        const pts = [[xToPx(x0), startY]];
+        for (const pt of s.exactPts) {
+          if (pt.cost <= x0) continue;
+          if (pt.cost > x1) break;
+          const px = xToPx(pt.cost);
+          if (pt.pctBefore < minY) minY = pt.pctBefore;
+          if (pt.pctAfter < minY) minY = pt.pctAfter;
+          pts.push([px, pt.pctBefore], [px, pt.pctAfter]);
+        }
+        const endY = (lookupStep(s.steps, x1).atk / OPT_ATK[x1]) * 100;
+        if (endY < minY) minY = endY;
+        pts.push([xToPx(x1), endY]);
+        seriesData.push({ s, pts });
+      }
+    }
+
+    if (!Number.isFinite(minY)) minY = 90;
+    const rawRange = Math.max(0.5, 100 - minY);
+    const yStep = rawRange <= 4 ? 1 : rawRange <= 10 ? 2 : rawRange <= 25 ? 5 : rawRange <= 55 ? 10 : 20;
+    const yMin = Math.max(0, Math.floor((minY - yStep * 0.6) / yStep) * yStep);
+    const yMax = 100.5;
+    const yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
+
+    // Gridlines and Y labels
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let y = yMin; y <= 100; y += yStep) {
+      const py = yToPx(y);
+      ctx.strokeStyle = y === 100 ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
+      ctx.lineWidth = 1;
+      if (y === 100) ctx.setLineDash([4, 4]);
+      else ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, py);
+      ctx.lineTo(pad.left + plotW, py);
+      ctx.stroke();
+      ctx.fillStyle = y === 100 ? '#e6e8ee' : '#8b93a7';
+      ctx.fillText(`${y}%`, pad.left - 6, py);
+    }
+    ctx.setLineDash([]);
+
+    // X labels
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#8b93a7';
+    const xTicks = computeNiceTicks(chartState.xMin, chartState.xMax, chartState.logX);
+    let lastLabelRight = -Infinity;
+    for (const tx of xTicks) {
+      const px = xToPx(tx);
+      if (px < lastLabelRight + 8) continue;
+      ctx.strokeStyle = 'rgba(38, 43, 54, 0.6)';
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top);
+      ctx.lineTo(px, pad.top + plotH);
+      ctx.stroke();
+      ctx.fillText(fmtFeedShort(tx), px, pad.top + plotH + 7);
+      lastLabelRight = px + 22;
+    }
+
+    // Current budget vertical marker
+    if (currentBudget >= chartState.xMin && currentBudget <= chartState.xMax) {
+      const cx = xToPx(currentBudget);
+      ctx.strokeStyle = 'rgba(110, 168, 254, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, pad.top);
+      ctx.lineTo(cx, pad.top + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Drag zoom selection box
+    if (chartState.dragStartX !== null && chartState.dragCurX !== null) {
+      const a = Math.max(pad.left, Math.min(pad.left + plotW, Math.min(chartState.dragStartX, chartState.dragCurX)));
+      const b = Math.max(pad.left, Math.min(pad.left + plotW, Math.max(chartState.dragStartX, chartState.dragCurX)));
+      if (b - a >= 2) {
+        ctx.fillStyle = 'rgba(110, 168, 254, 0.16)';
+        ctx.fillRect(a, pad.top, b - a, plotH);
+        ctx.strokeStyle = 'rgba(110, 168, 254, 0.6)';
+        ctx.strokeRect(a, pad.top, b - a, plotH);
+      }
+    }
+
+    // Strategy lines
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.left, pad.top, plotW, plotH);
+    ctx.clip();
+    for (const { s, pts } of seriesData) {
+      if (pts.length === 0) continue;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = chartState.smooth ? 2 : 1.5;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], yToPx(pts[0][1]));
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], yToPx(pts[i][1]));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Hover crosshair and exact dots
+    if (chartState.hoverBudget !== null && chartState.hoverBudget >= chartState.xMin && chartState.hoverBudget <= chartState.xMax) {
+      const hx = xToPx(chartState.hoverBudget);
+      ctx.strokeStyle = 'rgba(230, 232, 238, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, pad.top);
+      ctx.lineTo(hx, pad.top + plotH);
+      ctx.stroke();
+
+      const b = Math.max(0, Math.min(MAX_BUDGET, Math.round(chartState.hoverBudget)));
+      const optAtk = OPT_ATK[b];
+      for (const s of enabled) {
+        const yPct = (lookupStep(s.steps, b).atk / optAtk) * 100;
+        const hy = yToPx(yPct);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    btnResetZoom.hidden = chartState.xMin === 0 && chartState.xMax === MAX_BUDGET;
+  }
+
+  function updateTooltip(budget) {
+    const b = Math.max(0, Math.min(MAX_BUDGET, Math.round(budget)));
+    const { best } = solve(b);
+    const { pad, cssW, xToPx } = getPlotMetrics();
+    const enabled = STRATEGIES.filter((s) => s.enabled);
+
+    const rowsHtml = enabled.map((s) => {
+      const r = lookupStep(s.steps, b);
+      const pct = ((r.atk / best.atk) * 100).toFixed(2);
+      const diff = r.atk - best.atk;
+      return `<div class="tt-row">
+        <span class="tt-name"><span class="legend-dot" style="background:${s.color}"></span>${s.name}</span>
+        <span class="mono">${pct}% <span class="muted">(${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span></span>
+      </div>`;
+    }).join('');
+
+    chartTooltip.innerHTML =
+      `<div class="tt-head mono">${fmt(b)} feed · Opt ${best.lvs.join(' / ')} (${fmt(best.atk)} ATK)</div>` +
+      (rowsHtml || '<div class="muted">No strategies visible.</div>');
+    chartTooltip.hidden = false;
+
+    const hx = xToPx(b);
+    const tipW = chartTooltip.offsetWidth || 260;
+    const placeLeft = hx + 14 + tipW > cssW ? Math.max(pad.left, hx - tipW - 14) : hx + 14;
+    chartTooltip.style.left = `${placeLeft}px`;
+  }
+
+  function resetZoom() {
+    chartState.xMin = 0;
+    chartState.xMax = MAX_BUDGET;
+    drawChart();
+  }
+
+  btnSmooth.addEventListener('click', () => {
+    chartState.smooth = true;
+    btnSmooth.classList.add('active');
+    btnExact.classList.remove('active');
+    drawChart();
+  });
+  btnExact.addEventListener('click', () => {
+    chartState.smooth = false;
+    btnExact.classList.add('active');
+    btnSmooth.classList.remove('active');
+    drawChart();
+  });
+  btnLog.addEventListener('click', () => {
+    chartState.logX = !chartState.logX;
+    btnLog.classList.toggle('active', chartState.logX);
+    drawChart();
+  });
+  btnResetZoom.addEventListener('click', resetZoom);
+  chartCanvas.addEventListener('dblclick', resetZoom);
+
+  chartCanvas.addEventListener('pointerdown', (e) => {
+    const rect = chartCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    chartState.dragStartX = x;
+    chartState.dragCurX = x;
+    if (chartCanvas.setPointerCapture) chartCanvas.setPointerCapture(e.pointerId);
+  });
+  chartCanvas.addEventListener('pointermove', (e) => {
+    const rect = chartCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const { pxToX } = getPlotMetrics();
+    if (chartState.dragStartX !== null) {
+      chartState.dragCurX = x;
+    }
+    const b = Math.round(pxToX(x));
+    chartState.hoverBudget = b;
+    updateTooltip(b);
+    drawChart();
+  });
+  chartCanvas.addEventListener('pointerup', () => {
+    if (chartState.dragStartX !== null && chartState.dragCurX !== null) {
+      const dist = Math.abs(chartState.dragCurX - chartState.dragStartX);
+      if (dist >= 6) {
+        const { pxToX } = getPlotMetrics();
+        const a = Math.floor(pxToX(Math.min(chartState.dragStartX, chartState.dragCurX)));
+        const b = Math.ceil(pxToX(Math.max(chartState.dragStartX, chartState.dragCurX)));
+        if (b - a >= 50) {
+          chartState.xMin = a;
+          chartState.xMax = b;
+        }
+      }
+    }
+    chartState.dragStartX = null;
+    chartState.dragCurX = null;
+    drawChart();
+  });
+  chartCanvas.addEventListener('pointerleave', () => {
+    if (chartState.dragStartX === null) {
+      chartState.hoverBudget = null;
+      chartTooltip.hidden = true;
+      drawChart();
+    }
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => drawChart()).observe(chartWrap);
+  }
+  window.addEventListener('resize', drawChart);
+  renderChartLegend();
+
+  const input = document.getElementById('feed');
+  const petInputs = ['pet1', 'pet2', 'pet3'].map((id) => {
+    const el = document.getElementById(id);
+    el.max = String(LEVELS.length);
+    return el;
+  });
+  const totalFeedEl = document.getElementById('total-feed');
+
+  function readPetLevel(el) {
+    const v = Math.floor(Number(el.value));
+    if (!Number.isFinite(v) || v < 1) return 1;
+    if (v > LEVELS.length) return LEVELS.length;
+    return v;
+  }
+
+  const savedFeed = localStorage.getItem('ogh_pet_feed');
+  const savedLvs = localStorage.getItem('ogh_pet_levels');
+  if (savedLvs !== null && /^\d+,\d+,\d+$/.test(savedLvs)) {
+    savedLvs.split(',').forEach((val, i) => {
+      const clamped = Math.max(1, Math.min(LEVELS.length, Number(val)));
+      petInputs[i].value = String(clamped);
+    });
+    input.value = savedFeed !== null && /^\d+$/.test(savedFeed) ? savedFeed : '0';
+  } else if (savedFeed !== null && /^\d+$/.test(savedFeed)) {
+    // Legacy save only stored a total budget; keep pets at Lv. 1 so the total stays identical.
+    petInputs.forEach((el) => { el.value = '1'; });
+    input.value = savedFeed;
+  }
+
+  const bpDetails = document.getElementById('bp-details');
+  const bpScroll = document.getElementById('bp-scroll');
+  const bpBody = document.getElementById('bp-body');
+  const bpJump = document.getElementById('bp-jump');
+  document.getElementById('bp-summary').textContent =
+    `All Breakpoints (${fmt(BREAKPOINTS.length)}, Lv. 1–${LEVELS.length})`;
+  const unevenCount = BREAKPOINTS.filter((bp) => bp.spread > 1).length;
+  document.getElementById('bp-legend').innerHTML =
+    `Pet feed order · <span class="legend-swatch"></span>Non-even split (${fmt(unevenCount)} / ${fmt(BREAKPOINTS.length)})`;
+
+  let bpRendered = false;
+  let currentBpIdx = 0;
+  let renderedActiveIdx = -1;
+
+  function syncActiveBreakpoint() {
+    if (!bpRendered) return;
+    if (renderedActiveIdx >= 0 && bpBody.children[renderedActiveIdx]) {
+      bpBody.children[renderedActiveIdx].classList.remove('active-bp');
+    }
+    if (bpBody.children[currentBpIdx]) {
+      bpBody.children[currentBpIdx].classList.add('active-bp');
+    }
+    renderedActiveIdx = currentBpIdx;
+  }
+
+  function renderBreakpointsTable() {
+    bpBody.innerHTML = BREAKPOINTS.map((bp, i) => {
+      const prev = BREAKPOINTS[i - 1];
+      const dFeed = i === 0 ? '—' : `+${fmt(bp.cost - prev.cost)}`;
+      const dAtk = i === 0 ? '—' : `+${fmt(bp.atk - prev.atk)}`;
+      return `<tr${bp.spread > 1 ? ' class="uneven-bp"' : ''}>
+        <td class="mono">${fmt(bp.cost)}</td>
+        <td class="mono">${bp.lvs.join(' / ')}</td>
+        <td class="mono">${fmt(bp.atk)}</td>
+        <td class="mono">${fmt(bp.atk * 5)}</td>
+        <td class="mono muted">${dFeed}</td>
+        <td class="mono ${i === 0 ? 'muted' : 'good'}">${dAtk}</td>
+      </tr>`;
+    }).join('');
+    bpRendered = true;
+    syncActiveBreakpoint();
+  }
+
+  bpDetails.addEventListener('toggle', () => {
+    if (bpDetails.open && !bpRendered) renderBreakpointsTable();
+  });
+
+  bpJump.addEventListener('click', () => {
+    if (!bpRendered) renderBreakpointsTable();
+    const row = bpBody.children[currentBpIdx];
+    if (!row) return;
+    bpScroll.scrollTo({
+      top: Math.max(0, row.offsetTop - bpScroll.clientHeight / 2 + row.offsetHeight / 2),
+      behavior: 'smooth'
+    });
+  });
+
+  function render() {
+    const unspent = Math.max(0, Math.floor(Number(input.value) || 0));
+    const petLvs = petInputs.map(readPetLevel);
+    const petFeed = petLvs.reduce((sum, lv) => sum + LEVELS[lv - 1].cumCost, 0);
+    const budget = unspent + petFeed;
+    localStorage.setItem('ogh_pet_feed', String(unspent));
+    localStorage.setItem('ogh_pet_levels', petLvs.join(','));
+    totalFeedEl.textContent = fmt(budget);
+    currentBudget = budget;
+
+    const { best, next, idx } = solve(budget);
+    currentBpIdx = idx;
+    syncActiveBreakpoint();
+    syncActiveHullPhase(budget);
+    const hull = lookupStep(HULL_STEPS, budget);
+    const block5k2 = lookupStep(BLOCK5K2_STEPS, budget);
+    const even = solveEven(budget);
+    const single = solveSingle(budget);
+
+    document.getElementById('opt-levels').textContent = best.lvs.join(' / ');
+    document.getElementById('opt-atk').textContent = fmt(best.atk);
+    document.getElementById('opt-hp').textContent = fmt(best.atk * 5);
+    document.getElementById('opt-cost').textContent = `${fmt(best.cost)} / ${fmt(budget - best.cost)}`;
+
+    const nextBox = document.getElementById('next-box');
+    if (next) {
+      const need = next.cost - budget;
+      const gain = next.atk - best.atk;
+      nextBox.innerHTML =
+        `Next breakpoint in <strong class="mono accent">+${fmt(need)}</strong> feed ` +
+        `(${fmt(next.cost)} total) → <strong class="mono">${next.lvs.join(' / ')}</strong> ` +
+        `for <strong class="mono good">+${fmt(gain)} ATK</strong> (+${fmt(gain * 5)} HP).`;
+      nextBox.hidden = false;
+    } else {
+      nextBox.hidden = true;
+    }
+
+    const capBox = document.getElementById('cap-box');
+    if (budget > MAX_BUDGET) {
+      capBox.textContent = `Budget exceeds verified Lv. 56 cap (${fmt(MAX_BUDGET)} feed for 56 / 56 / 56). Append Lv. 57+ to RAW in the HTML to extend.`;
+      capBox.hidden = false;
+    } else {
+      capBox.hidden = true;
+    }
+
+    const rows = [
+      ['Optimal', best],
+      ['No-respec (Hull)', hull],
+      ['No-respec (5k+2)', block5k2],
+      ['Even split', even],
+      ['Single maxed', single]
+    ];
+    document.getElementById('cmp-body').innerHTML = rows.map(([name, r]) => {
+      const diff = r.atk - best.atk;
+      const pct = best.atk ? ((diff / best.atk) * 100).toFixed(1) : '0.0';
+      const diffCell = diff === 0
+        ? '<span class="good">Best</span>'
+        : `<span class="muted">${fmt(diff)} (${pct}%)</span>`;
+      return `<tr>
+        <td>${name}</td>
+        <td class="mono">${r.lvs.join(' / ')}</td>
+        <td class="mono">${fmt(r.atk)}</td>
+        <td class="mono">${fmt(r.atk * 5)}</td>
+        <td class="mono">${fmt(r.cost)}</td>
+        <td class="mono">${diffCell}</td>
+      </tr>`;
+    }).join('');
+    drawChart();
+  }
+
+  document.getElementById('ref-body').innerHTML = LEVELS.map((r, i) => {
+    const eff = i === 0 ? '—' : ((r.atk - LEVELS[i - 1].atk) / LEVELS[i - 1].nextCost).toFixed(3);
+    return `<tr>
+      <td class="mono">${r.lv}</td>
+      <td class="mono">${fmt(r.atk)}</td>
+      <td class="mono">${fmt(r.hp)}</td>
+      <td class="mono">${fmt(r.nextCost)}</td>
+      <td class="mono">${fmt(r.cumCost)}</td>
+      <td class="mono">${eff}</td>
+    </tr>`;
+  }).join('');
+
+  input.addEventListener('input', render);
+  petInputs.forEach((el) => {
+    el.addEventListener('input', render);
+    el.addEventListener('change', () => {
+      el.value = String(readPetLevel(el));
+      render();
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>
