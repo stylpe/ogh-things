@@ -1,6 +1,6 @@
 # Overgeared Hero — 3-Pet Feed Optimizer
 
-Zero-dependency static web app for finding the optimal (and zero-respec) feed split across 3 identical top-tier pets in **Overgeared Hero** (verified Lv. 1–56).
+Zero-dependency static web app for finding the optimal (and zero-respec) feed split across 3 identical top-tier pets in **Overgeared Hero** (verified Lv. 1–56, with Lv. 57–80 extrapolation).
 
 ## Project Layout
 
@@ -11,9 +11,9 @@ public/
   LICENSE.txt        Deployed MIT license + Fan Kit carve-out notice
   assets/            Unaltered Fan Kit pixel UI icons (4 PNGs)
   js/
-    data.js          Verified Lv. 1–56 stat/cost curve (RAW, LEVELS, MAX_BUDGET)
-    solver.js        Pure solver, Pareto breakpoints, Hull/5x+2/Even/Single paths & metrics
-    chart.js         HiDPI <canvas> ATK % of Optimal chart & interactive controls
+    data.js          Verified Lv. 1–56 curve + Lv. 57–80 extrapolation (RAW, LEVELS, VERIFIED_MAX_BUDGET, MAX_BUDGET)
+    solver.js        Pure solver, Pareto breakpoints, Hull/5x+2/Even/Two/Single paths & metrics
+    chart.js         HiDPI <canvas> chart (6 Y-axis modes, Log X, zoom, minimap) & head-to-head analytics
     main.js          DOM wiring, localStorage persistence, table/chart sync
 scripts/
   dev.js             Lightweight Bun.serve static dev server for ./public
@@ -39,7 +39,7 @@ bun run cf:whoami    # Check Cloudflare CLI auth status
 
 - Resetting a pet to Lv. 1 refunds 100% of feed for free, so optimization is over `total = unspent + cumCost(pet1) + cumCost(pet2) + cumCost(pet3)`.
 - Exact 5:1 stat ratio: `HP = 5 * ATK` at every level. The in-game UI truncates HP to one decimal place starting at Lv. 37 (e.g., `10,350` displays as `10.3K`). Always derive HP as `ATK * 5`.
-- ATK/lv is constant in 5-level blocks and jumps at every `5k + 1` level. Upgrade cost increases linearly in 10-level blocks after Lv. 10.
+- ATK/lv is constant in 5-level blocks and jumps at every `5x + 1` level. Upgrade cost increases linearly in 10-level blocks after Lv. 10.
 - Compared strategies include **Optimal**, **No-respec (Hull)**, **No-respec (5x+2)**, **Even split**, **Two maxed** (Pets 1 & 2 even, leftover on Pet 3), and **Single maxed** (max Pet 1, then Pet 2, then Pet 3).
 - **Verified vs. Extrapolated data:** `RAW` in `public/js/data.js` contains only verified Lv. 1–56 captures. `extrapolateRaw()` extends Lv. 57–80 dynamically (exact quadratic 10-level cost slope; power-law efficiency decay on 10-level ATK jumps anchored at Lv. 56). Values using Lv. 57–80 are tagged `est.` in tables/tooltips, trigger a warning banner, and render as **dotted lines** on the plot.
 - To add verified levels (Lv. 57+), append `[atk, costToNextLevel]` pairs to `RAW` in `public/js/data.js`. Do **not** append extrapolated/unverified rows to `RAW`.
@@ -59,4 +59,4 @@ Icon files in `public/assets/` are excluded from the MIT License and remain subj
 
 ## Why `wrangler.jsonc` Instead of `cf` CLI 1.0 (`cloudflare.config.ts`)
 
-Both **Bun 1.4.4** and **Bun 1.5.0** report `typeof require('node:module').registerHooks === 'undefined'`. Cloudflare's `cf` CLI 1.0 relies on `node:module.registerHooks` to load `cloudflare.config.ts` (tracked in [oven-sh/bun#50349](https://github.com/oven-sh/bun/issues/50349)), and `D:\tools\bin\node.bat` currently delegates `node` to `bun`. Using `wrangler` with `wrangler.jsonc` deploys the exact same Workers Static Assets cleanly today and can be migrated with `cf migrate` once Bun implements `registerHooks` or when running under Node.js 22.18+.
+Both **Bun 1.4.4** and **Bun 1.5.0** report `typeof require('node:module').registerHooks === 'undefined'`. Cloudflare's `cf` CLI 1.0 relies on `node:module.registerHooks` to load `cloudflare.config.ts` (tracked in [oven-sh/bun#50349](https://github.com/oven-sh/bun/issues/50349)). Using `wrangler` with `wrangler.jsonc` deploys the exact same Workers Static Assets cleanly today and can be migrated with `cf migrate` once Bun implements `registerHooks` or when running under Node.js 22.18+.

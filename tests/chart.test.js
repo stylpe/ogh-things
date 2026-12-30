@@ -186,7 +186,7 @@ describe('chart helpers', () => {
 });
 
 describe('createChart rendering and interaction', () => {
-  test('supports all 4 Y-axis transforms, Near budget, dotted est. lines, and zero NaN', () => {
+  test('supports all 6 Y-axis transforms, Near budget, dotted est. lines, and zero NaN', () => {
     const main = makeMockCanvas('main');
     const { canvas, badCoords, dashCalls, getCalls } = main;
     const mini = makeMockCanvas('mini');
