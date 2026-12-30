@@ -427,7 +427,11 @@ export function buildStrategyMetrics(
   });
 
   const optEnvelope = buildOptimalEnvelope(breakpoints, maxBudget);
-  return { optAtk, optIsEst, optPrefAtk, optExactPts, optEnvelope, strategies: enriched };
+  const optEnvPref = new Float64Array(maxBudget + 2);
+  for (let b = 0; b <= maxBudget; b++) {
+    optEnvPref[b + 1] = optEnvPref[b] + optEnvelope[b];
+  }
+  return { optAtk, optIsEst, optPrefAtk, optExactPts, optEnvelope, optEnvPref, strategies: enriched };
 }
 
 export const BREAKPOINTS = buildBreakpoints(LEVELS);
@@ -455,5 +459,6 @@ export const {
   optPrefAtk: OPT_PREF_ATK,
   optExactPts: OPT_EXACT_PTS,
   optEnvelope: OPT_ENVELOPE,
+  optEnvPref: OPT_ENV_PREF,
   strategies: STRATEGIES
 } = buildStrategyMetrics(BREAKPOINTS, baseStrategies, MAX_BUDGET, VERIFIED_MAX_LV, LEVELS);

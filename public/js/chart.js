@@ -75,6 +75,7 @@ export function createChart({
   optPrefAtk,
   optExactPts,
   optEnvelope,
+  optEnvPref,
   maxBudget,
   verifiedMaxBudget = maxBudget,
   verifiedMaxLv = 56,
@@ -252,8 +253,15 @@ export function createChart({
       const bRaw = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
       const val = (prefArr[b1] - prefArr[b0]) / (b1 - b0);
       let y = val;
-      if (mode === 'ceiling') y = (val / optEnvelope[bRaw]) * 100;
-      else if (mode === 'eff') y = (val - baseAtk) / Math.max(1, bRaw);
+      if (mode === 'ceiling') {
+        const avgEnv = optEnvPref
+          ? (optEnvPref[b1] - optEnvPref[b0]) / (b1 - b0)
+          : optEnvelope[bRaw];
+        y = (val / avgEnv) * 100;
+      } else if (mode === 'eff') {
+        const avgB = Math.max(1, (b0 + b1 - 1) / 2);
+        y = Math.max(0, (val - baseAtk) / avgB);
+      }
       pts.push([px, y, estMask[bRaw] === 1, bRaw]);
     }
     return pts;
@@ -313,8 +321,15 @@ export function createChart({
         const bMid = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
         const val = (prefArr[b1] - prefArr[b0]) / (b1 - b0);
         let y = val;
-        if (mode === 'ceiling') y = (val / optEnvelope[bMid]) * 100;
-        else if (mode === 'eff') y = (val - baseAtk) / Math.max(1, bMid);
+        if (mode === 'ceiling') {
+          const avgEnv = optEnvPref
+            ? (optEnvPref[b1] - optEnvPref[b0]) / (b1 - b0)
+            : optEnvelope[bMid];
+          y = (val / avgEnv) * 100;
+        } else if (mode === 'eff') {
+          const avgB = Math.max(1, (b0 + b1 - 1) / 2);
+          y = Math.max(0, (val - baseAtk) / avgB);
+        }
         pts.push([px, y, estMask[bMid] === 1, bMid]);
       }
       return pts;
@@ -322,22 +337,16 @@ export function createChart({
 
     const enabled = strategies.filter((s) => s.enabled);
     const series = [];
-    const clipEarlyEff = mode === 'eff' && fullMax >= 5000;
     let minY = Infinity;
     let maxY = -Infinity;
-    let fbMinY = Infinity;
-    let fbMaxY = -Infinity;
 
     const track = (pts) => {
       for (const p of pts) {
         const y = p[1];
         if (!Number.isFinite(y)) continue;
-        if (y < fbMinY) fbMinY = y;
-        if (y > fbMaxY) fbMaxY = y;
-        if (!clipEarlyEff || p[3] >= 1000) {
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+        if (mode === 'eff' && y <= 0) continue;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
     };
 
@@ -352,22 +361,38 @@ export function createChart({
       series.push({ color: s.color, alpha: 0.35, width: 1, fill: false, pts });
     }
 
-    if (!Number.isFinite(minY)) minY = fbMinY;
-    if (!Number.isFinite(maxY)) maxY = fbMaxY;
-
     let yMin;
     let yMax;
+    let miniLogY = false;
     if (mode === 'ceiling' || mode === 'rel') {
+      const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
       yMin = Number.isFinite(minY) ? Math.max(0, minY - 2) : 85;
-      yMax = 100.5;
+      yMax = hi + Math.max(0.5, (hi - yMin) * 0.08);
     } else if (mode === 'abs') {
       yMin = 0;
-      yMax = Number.isFinite(maxY) && maxY > 0 ? maxY * 1.05 : optAtk[fullMax] || 100;
+      yMax = Number.isFinite(maxY) && maxY > 0 ? maxY * 1.06 : optAtk[fullMax] || 100;
     } else {
-      yMin = Number.isFinite(minY) ? Math.max(0, minY * 0.92) : 0.2;
-      yMax = Number.isFinite(maxY) && maxY > yMin ? maxY * 1.06 : yMin + 0.2;
+      if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+        minY = 0.2;
+        maxY = 0.5;
+      }
+      if (maxY / Math.max(1e-4, minY) > 2.5) {
+        miniLogY = true;
+        yMin = Math.max(0.01, minY * 0.88);
+        yMax = maxY * 1.15;
+      } else {
+        const span = Math.max(0.02, maxY - minY);
+        yMin = Math.max(0, minY - span * 0.1);
+        yMax = maxY + span * 0.1;
+      }
     }
-    const yToPx = (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+    const yToPx = miniLogY
+      ? (y) => {
+          const lMin = Math.log(yMin);
+          const lMax = Math.log(yMax);
+          return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
+        }
+      : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
 
     ctx.save();
     ctx.beginPath();
@@ -447,22 +472,16 @@ export function createChart({
     const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
     const enabled = strategies.filter((s) => s.enabled);
     const seriesData = [];
-    const clipEarlyEff = mode === 'eff' && x0 < 1000 && x1 >= 5000;
     let minY = Infinity;
     let maxY = -Infinity;
-    let fbMinY = Infinity;
-    let fbMaxY = -Infinity;
 
     const track = (pts) => {
       for (const p of pts) {
         const y = p[1];
         if (!Number.isFinite(y)) continue;
-        if (y < fbMinY) fbMinY = y;
-        if (y > fbMaxY) fbMaxY = y;
-        if (!clipEarlyEff || p[3] >= 1000) {
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+        if (mode === 'eff' && y <= 0) continue;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
     };
 
@@ -519,27 +538,33 @@ export function createChart({
       seriesData.push({ color: s.color, alpha: 0.5, pts });
     }
 
-    if (!Number.isFinite(minY)) minY = fbMinY;
-    if (!Number.isFinite(maxY)) maxY = fbMaxY;
-
     let yMin;
     let yMax;
     let yStep;
+    let useLogY = false;
     if (mode === 'ceiling' || mode === 'rel') {
       if (!Number.isFinite(minY)) minY = 90;
-      const rawRange = Math.max(0.5, 100 - minY);
+      const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
+      const rawRange = Math.max(0.5, hi - minY);
       yStep = rawRange <= 4 ? 1 : rawRange <= 10 ? 2 : rawRange <= 25 ? 5 : rawRange <= 55 ? 10 : 20;
       yMin = Math.max(0, Math.floor((minY - yStep * 0.6) / yStep) * yStep);
-      yMax = 100.5;
+      yMax = hi + Math.max(0.5, (hi - yMin) * 0.05);
     } else if (mode === 'eff') {
       if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
         minY = 0.2;
         maxY = 0.5;
       }
-      const span = Math.max(0.02, maxY - minY);
-      yStep = niceStep(span, 5);
-      yMin = Math.max(0, Math.floor((minY - yStep * 0.35) / yStep) * yStep);
-      yMax = maxY + yStep * 0.35;
+      if (maxY / Math.max(1e-4, minY) > 2.5) {
+        useLogY = true;
+        yMin = Math.max(0.01, minY * 0.9);
+        yMax = maxY * 1.12;
+        yStep = 0.05;
+      } else {
+        const span = Math.max(0.02, maxY - minY);
+        yStep = niceStep(span, 5);
+        yMin = Math.max(0, Math.floor((minY - yStep * 0.35) / yStep) * yStep);
+        yMax = Math.max(yMin + yStep, maxY + Math.max(yStep * 0.35, (maxY - yMin) * 0.06));
+      }
     } else {
       if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
         minY = 0;
@@ -547,32 +572,63 @@ export function createChart({
       }
       const span = Math.max(10, maxY - (x0 === 0 ? 0 : minY));
       yStep = niceStep(span, 5);
-      yMin = x0 === 0 ? 0 : Math.max(0, Math.floor(minY / yStep) * yStep);
-      yMax = Math.max(yMin + yStep, maxY + yStep * 0.25);
+      yMin = x0 === 0 ? 0 : Math.min(minY, Math.max(0, Math.floor(minY / yStep) * yStep));
+      yMax = Math.max(yMin + yStep, maxY + Math.max(yStep * 0.25, (maxY - yMin) * 0.06));
     }
-    const yToPx = (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+
+    if (titleEl && mode === 'eff') {
+      titleEl.textContent = useLogY ? `${TITLES.eff} · log Y` : TITLES.eff;
+    }
+
+    const yToPx = useLogY
+      ? (y) => {
+          const lMin = Math.log(yMin);
+          const lMax = Math.log(yMax);
+          return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
+        }
+      : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
 
     // Gridlines and Y labels
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     const isPct = mode === 'ceiling' || mode === 'rel';
-    const yStart = isPct ? yMin : Math.ceil(yMin / yStep) * yStep;
-    const yEnd = isPct ? 100 : yMax;
-    const effDecimals = yStep < 0.05 ? 3 : 2;
-    for (let y = yStart; y <= yEnd + 1e-6; y += yStep) {
-      const py = yToPx(y);
-      const isRef = isPct && y === 100;
-      ctx.strokeStyle = isRef ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
-      ctx.lineWidth = 1;
-      ctx.setLineDash(isRef ? [4, 4] : []);
-      ctx.beginPath();
-      ctx.moveTo(pad.left, py);
-      ctx.lineTo(pad.left + plotW, py);
-      ctx.stroke();
-      ctx.fillStyle = isRef ? '#e6e8ee' : '#8b93a7';
-      const label = isPct ? `${y}%` : mode === 'eff' ? y.toFixed(effDecimals) : fmtFeedShort(y);
-      ctx.fillText(label, pad.left - 6, py);
+    if (useLogY) {
+      const logCands = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 10];
+      let lastPy = Infinity;
+      for (const y of logCands) {
+        if (y < yMin || y > yMax) continue;
+        const py = yToPx(y);
+        if (lastPy - py < 18) continue;
+        ctx.strokeStyle = '#262b36';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+        ctx.fillStyle = '#8b93a7';
+        ctx.fillText(y < 1 ? y.toFixed(2).replace(/0$/, '') : String(y), pad.left - 6, py);
+        lastPy = py;
+      }
+    } else {
+      const yStart = isPct ? yMin : Math.ceil(yMin / yStep) * yStep;
+      const yEnd = isPct ? 100 : yMax;
+      const effDecimals = yStep < 0.05 ? 3 : 2;
+      for (let y = yStart; y <= yEnd + 1e-6; y += yStep) {
+        const py = yToPx(y);
+        const isRef = isPct && y === 100;
+        ctx.strokeStyle = isRef ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
+        ctx.lineWidth = 1;
+        ctx.setLineDash(isRef ? [4, 4] : []);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+        ctx.fillStyle = isRef ? '#e6e8ee' : '#8b93a7';
+        const label = isPct ? `${y}%` : mode === 'eff' ? y.toFixed(effDecimals) : fmtFeedShort(y);
+        ctx.fillText(label, pad.left - 6, py);
+      }
     }
     ctx.setLineDash([]);
 

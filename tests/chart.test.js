@@ -3,6 +3,7 @@ import { MAX_BUDGET, VERIFIED_MAX_BUDGET, VERIFIED_MAX_LV } from '../public/js/d
 import {
   OPT_ATK,
   OPT_ENVELOPE,
+  OPT_ENV_PREF,
   OPT_EXACT_PTS,
   OPT_IS_EST,
   OPT_PREF_ATK,
@@ -49,13 +50,22 @@ function makeMockEl(id, extra = {}) {
   };
 }
 
-function makeMockCanvas() {
+function makeMockCanvas(label = 'main') {
   const badCoords = [];
   const dashCalls = [];
+  const outOfBounds = [];
+  let clipBox = null;
+  let lastRect = null;
+  let currentMode = '';
   let calls = 0;
   const check = (name, ...vals) => {
     for (const v of vals) {
       if (typeof v !== 'number' || !Number.isFinite(v)) badCoords.push({ name, vals });
+    }
+  };
+  const checkClipY = (y) => {
+    if (clipBox && (y < clipBox.top - 0.5 || y > clipBox.bottom + 0.5)) {
+      outOfBounds.push({ label, mode: currentMode, y, top: clipBox.top, bottom: clipBox.bottom });
     }
   };
   const ctx = {
@@ -63,24 +73,33 @@ function makeMockCanvas() {
     clearRect: (...a) => { calls++; check('clearRect', ...a); },
     beginPath: () => { calls++; },
     closePath: () => { calls++; },
-    moveTo: (x, y) => { calls++; check('moveTo', x, y); },
-    lineTo: (x, y) => { calls++; check('lineTo', x, y); },
+    moveTo: (x, y) => { calls++; check('moveTo', x, y); checkClipY(y); },
+    lineTo: (x, y) => { calls++; check('lineTo', x, y); checkClipY(y); },
     stroke: () => { calls++; },
     fill: () => { calls++; },
-    rect: (x, y, w, h) => { calls++; check('rect', x, y, w, h); },
+    rect: (x, y, w, h) => { calls++; check('rect', x, y, w, h); lastRect = { x, y, w, h }; },
     fillRect: (x, y, w, h) => { calls++; check('fillRect', x, y, w, h); },
     strokeRect: (x, y, w, h) => { calls++; check('strokeRect', x, y, w, h); },
     arc: (x, y, r, s, e) => { calls++; check('arc', x, y, r, s, e); },
     fillText: (_t, x, y) => { calls++; check('fillText', x, y); },
     setLineDash: (pattern) => { dashCalls.push(pattern); },
     save: () => {},
-    restore: () => {},
-    clip: () => {}
+    restore: () => { clipBox = null; },
+    clip: () => {
+      if (lastRect) clipBox = { top: lastRect.y, bottom: lastRect.y + lastRect.h };
+    }
   };
   const canvas = makeMockEl('strat-chart', {
     getContext: (type) => (type === '2d' ? ctx : null)
   });
-  return { canvas, badCoords, dashCalls, getCalls: () => calls };
+  return {
+    canvas,
+    badCoords,
+    dashCalls,
+    outOfBounds,
+    setMode: (m) => { currentMode = m; },
+    getCalls: () => calls
+  };
 }
 
 describe('chart helpers', () => {
@@ -105,8 +124,9 @@ describe('chart helpers', () => {
 
 describe('createChart rendering and interaction', () => {
   test('supports all 4 Y-axis transforms, Near budget, dotted est. lines, and zero NaN', () => {
-    const { canvas, badCoords, dashCalls, getCalls } = makeMockCanvas();
-    const mini = makeMockCanvas();
+    const main = makeMockCanvas('main');
+    const { canvas, badCoords, dashCalls, getCalls } = main;
+    const mini = makeMockCanvas('mini');
     const wrap = makeMockEl('chart-wrap');
     const minimapWrap = makeMockEl('minimap-wrap', { clientWidth: 720, clientHeight: 48 });
     const fakeDoc = { createElement: (tag) => makeMockEl(tag), createTextNode: (t) => t };
@@ -139,6 +159,7 @@ describe('createChart rendering and interaction', () => {
       optPrefAtk: OPT_PREF_ATK,
       optExactPts: OPT_EXACT_PTS,
       optEnvelope: OPT_ENVELOPE,
+      optEnvPref: OPT_ENV_PREF,
       maxBudget: MAX_BUDGET,
       verifiedMaxBudget: VERIFIED_MAX_BUDGET,
       verifiedMaxLv: VERIFIED_MAX_LV,
@@ -167,12 +188,28 @@ describe('createChart rendering and interaction', () => {
             chart.state.xMin = 0;
             chart.state.xMax = xMax;
             chart.state.hoverBudget = Math.floor(xMax / 2);
+            const label = `${yMode}/${smooth ? 'smooth' : 'exact'}/${logX ? 'logX' : 'linX'}/0..${xMax}`;
+            main.setMode(label);
+            mini.setMode(label);
             chart.updateTooltip(chart.state.hoverBudget);
             chart.draw();
           }
         }
       }
     }
+
+    // Exact repro from screenshot: ATK/Feed + Exact + Log X + 0..20k
+    chart.state.yMode = 'eff';
+    chart.state.smooth = false;
+    chart.state.logX = true;
+    chart.state.xMin = 0;
+    chart.state.xMax = 20000;
+    chart.state.hoverBudget = 1000;
+    main.setMode('eff/exact/logX/0..20000');
+    mini.setMode('eff/exact/logX/0..20000');
+    chart.updateTooltip(1000);
+    chart.draw();
+    expect(titleEl.textContent).toContain('log Y');
 
     // Also test all-disabled & zoomed < 5k in eff mode
     for (const s of strategies) s.enabled = false;
@@ -181,6 +218,8 @@ describe('createChart rendering and interaction', () => {
     chart.state.smooth = false;
     chart.state.xMin = 0;
     chart.state.xMax = 3000;
+    main.setMode('allDisabled');
+    mini.setMode('allDisabled');
     chart.updateTooltip(500);
     chart.draw();
     expect(tooltip.innerHTML).toContain('No strategies visible.');
@@ -189,6 +228,8 @@ describe('createChart rendering and interaction', () => {
     expect(mini.getCalls()).toBeGreaterThan(500);
     expect(badCoords).toEqual([]);
     expect(mini.badCoords).toEqual([]);
+    expect(main.outOfBounds).toEqual([]);
+    expect(mini.outOfBounds).toEqual([]);
     expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
 
     // Re-enable first strategy via legend
