@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overgeared Hero — Pet Feed Optimizer</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main>
+  <h1>Overgeared Hero Pet Feed Optimizer</h1>
+
+  <section class="card tldr">
+    <div class="tldr-title">TL;DR — How to Level Your 3 Pets</div>
+    <ul>
+      <li><strong>Easy no-reset rule (~99.1% optimal):</strong> Level all 3 pets evenly to <strong>Lv. 12</strong>, then push <strong>one pet 5 levels at a time</strong> to <span class="mono">17 → 22 → 27 → 32 → 37 → 42 → 47 → 52 etc</span>.</li>
+      <li><strong>Why even leveling lags behind:</strong> Pet stats jump every 5 levels (Lv. <span class="mono">6, 11, 16, 21…</span>). Keeping all 3 pets strictly equal leaves you stuck right before those jumps. Pushing one pet at a time two levels past each jump grabs the cheap boosted levels before switching pets. <em>(For ~99.2% without resets, see the 0-Respec path below.)</em></li>
+      <li><strong>When to actually reset:</strong> While resets refund 100% of feed for free, constant min-maxing only averages ~1% extra stats. Mostly worth doing if you're stuck on a stage right around <strong>Lv. 15, 20, 30, 40, or 50</strong>. Enter your total feed below for the exact best split.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <div class="input-row">
+      <label for="feed">Unspent Feed</label>
+      <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
+      <span class="feed-op" aria-hidden="true">+</span>
+      <div class="lv-group">
+        <label for="pet1">Pet Levels</label>
+        <input id="pet1" class="lv-in" type="number" min="1" max="56" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
+        <input id="pet2" class="lv-in" type="number" min="1" max="56" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
+        <input id="pet3" class="lv-in" type="number" min="1" max="56" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
+      </div>
+      <span class="total-pill"><span class="muted">=</span> <span class="accent" id="total-feed">—</span> <span class="muted">total</span></span>
+    </div>
+
+    <div class="hero">
+      <div class="stat">
+        <div class="k">Optimal Levels</div>
+        <div class="v accent" id="opt-levels">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Total ATK</div>
+        <div class="v" id="opt-atk">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Total HP</div>
+        <div class="v" id="opt-hp">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Feed Used / Left</div>
+        <div class="v" id="opt-cost">—</div>
+      </div>
+    </div>
+
+    <div id="next-box" class="note"></div>
+    <div id="cap-box" class="note warn-box" hidden></div>
+  </section>
+
+  <section class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Strategy</th>
+          <th>Levels</th>
+          <th>ATK</th>
+          <th>HP</th>
+          <th>Used</th>
+          <th>vs. Optimal</th>
+        </tr>
+      </thead>
+      <tbody id="cmp-body"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="chart-head">
+      <span class="chart-title">ATK Relative to Optimal (% of Optimal vs. Pet Feed)</span>
+      <div class="chart-controls">
+        <button type="button" id="btn-smooth" class="active">Smooth</button>
+        <button type="button" id="btn-exact">Exact</button>
+        <button type="button" id="btn-log">Log X</button>
+        <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
+      </div>
+    </div>
+    <div class="chart-legend" id="chart-legend"></div>
+    <div class="chart-wrap" id="chart-wrap">
+      <canvas id="strat-chart"></canvas>
+      <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+    </div>
+    <div class="chart-foot">Drag horizontally to zoom · Double-click to reset · Hover always shows exact values.</div>
+  </section>
+
+  <section class="card">
+    <details id="hull-details">
+      <summary id="hull-summary">0-Respec Upgrade Path (Concave Hull)</summary>
+      <p class="muted" style="margin: 0 0 10px; font-size: 0.85rem;">
+        Mathematically optimal zero-respec order derived from the upper concave hull of single-pet ATK vs. feed.
+        Level evenly across +1 steps; across multi-level jumps, push one pet all the way to the target before starting the next.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Phase</th>
+            <th>Rule</th>
+            <th>Target</th>
+            <th>End Feed</th>
+            <th>End ATK</th>
+          </tr>
+        </thead>
+        <tbody id="hull-body"></tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="card">
+    <details id="bp-details">
+      <summary id="bp-summary">All Breakpoints</summary>
+      <div class="bp-bar">
+        <span class="muted" id="bp-legend"></span>
+        <button type="button" id="bp-jump">Jump to current</button>
+      </div>
+      <div class="table-scroll" id="bp-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Feed</th>
+              <th>Levels</th>
+              <th>ATK</th>
+              <th>HP</th>
+              <th>ΔFeed</th>
+              <th>ΔATK</th>
+            </tr>
+          </thead>
+          <tbody id="bp-body"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Full Stat &amp; Cost Table (Lv. 1–56)</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Lv</th>
+            <th>ATK</th>
+            <th>HP</th>
+            <th>Next Cost</th>
+            <th>Cum. Cost</th>
+            <th>ΔATK / Feed</th>
+          </tr>
+        </thead>
+        <tbody id="ref-body"></tbody>
+      </table>
+    </details>
+  </section>
+</main>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

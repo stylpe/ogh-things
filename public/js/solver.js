@@ -1,0 +1,239 @@
+import { LEVELS, MAX_BUDGET } from './data.js';
+
+export const fmt = (n) => n.toLocaleString('en-US');
+
+// Exhaustive sweep over unordered triples (i >= j >= k) once at startup (~31k iterations, <1ms)
+// avoids greedy heuristics trapped by the 5-level sawtooth efficiency curve and gives both
+// solve() and the Breakpoints panel a single Pareto-optimal source of truth.
+export function buildBreakpoints(levels = LEVELS) {
+  const n = levels.length;
+  const byCost = new Map();
+
+  for (let i = 0; i < n; i++) {
+    const ci = levels[i].cumCost;
+    const ai = levels[i].atk;
+
+    for (let j = 0; j <= i; j++) {
+      const cij = ci + levels[j].cumCost;
+      const aij = ai + levels[j].atk;
+
+      for (let k = 0; k <= j; k++) {
+        const cost = cij + levels[k].cumCost;
+        const atk = aij + levels[k].atk;
+        const spread = i - k;
+        const cur = byCost.get(cost);
+
+        // Strict < preserves original loop-order tie-breaking when ATK and spread match.
+        if (!cur || atk > cur.atk || (atk === cur.atk && spread < cur.spread)) {
+          byCost.set(cost, { atk, cost, spread, lvs: [i + 1, j + 1, k + 1] });
+        }
+      }
+    }
+  }
+
+  const bps = [];
+  let maxAtk = -1;
+  const costs = [...byCost.keys()].sort((a, b) => a - b);
+  for (const c of costs) {
+    const r = byCost.get(c);
+    if (r.atk > maxAtk) {
+      bps.push(r);
+      maxAtk = r.atk;
+    }
+  }
+  return bps;
+}
+
+export function createSolver(breakpoints) {
+  return function solve(budget) {
+    let lo = 0;
+    let hi = breakpoints.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (breakpoints[mid].cost <= budget) lo = mid;
+      else hi = mid - 1;
+    }
+    return { best: breakpoints[lo], next: breakpoints[lo + 1] || null, idx: lo };
+  };
+}
+
+export function lookupStep(steps, budget) {
+  let lo = 0;
+  let hi = steps.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (steps[mid].cost <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return steps[lo];
+}
+
+function makeStep(levels, cur) {
+  return {
+    cost: levels[cur[0]].cumCost + levels[cur[1]].cumCost + levels[cur[2]].cumCost,
+    atk: levels[cur[0]].atk + levels[cur[1]].atk + levels[cur[2]].atk,
+    lvs: [cur[0] + 1, cur[1] + 1, cur[2] + 1]
+  };
+}
+
+export function buildHullData(levels = LEVELS) {
+  const n = levels.length;
+  const hull = [];
+  for (let i = 0; i < n; i++) {
+    const p = { lv: i, x: levels[i].cumCost, y: levels[i].atk };
+    while (hull.length >= 2) {
+      const a = hull[hull.length - 2];
+      const b = hull[hull.length - 1];
+      if ((b.y - a.y) * (p.x - b.x) <= (p.y - b.y) * (b.x - a.x)) hull.pop();
+      else break;
+    }
+    hull.push(p);
+  }
+
+  const cur = [0, 0, 0];
+  const steps = [makeStep(levels, cur)];
+  const phases = [];
+
+  for (let h = 1; h < hull.length; h++) {
+    const prevLv = hull[h - 1].lv;
+    const target = hull[h].lv;
+    const startCost = steps[steps.length - 1].cost;
+    const isEvenStep = target - prevLv === 1;
+
+    for (let slot = 0; slot < 3; slot++) {
+      while (cur[slot] < target) {
+        cur[slot]++;
+        steps.push(makeStep(levels, cur));
+      }
+    }
+
+    const endStep = steps[steps.length - 1];
+    const mode = isEvenStep ? 'Even by 1' : '1 pet at a time';
+    if (isEvenStep && phases.length > 0 && phases[phases.length - 1].mode === 'Even by 1') {
+      const last = phases[phases.length - 1];
+      last.endLv = target + 1;
+      last.endCost = endStep.cost;
+      last.endAtk = endStep.atk;
+    } else {
+      phases.push({
+        startLv: prevLv + 1,
+        endLv: target + 1,
+        mode,
+        startCost,
+        endCost: endStep.cost,
+        endAtk: endStep.atk
+      });
+    }
+  }
+
+  return { steps, phases };
+}
+
+export function buildBlock5k2Steps(levels = LEVELS) {
+  const n = levels.length;
+  const cur = [0, 0, 0];
+  const steps = [makeStep(levels, cur)];
+  const evenCap = Math.min(11, n - 1); // Lv. 12 is 0-indexed 11
+
+  while (cur[2] < evenCap) {
+    if (cur[2] < cur[1]) cur[2]++;
+    else if (cur[1] < cur[0]) cur[1]++;
+    else cur[0]++;
+    steps.push(makeStep(levels, cur));
+  }
+
+  const milestones = [];
+  for (let lv = 17; lv <= n; lv += 5) milestones.push(lv - 1);
+  if (milestones.length === 0 || milestones[milestones.length - 1] !== n - 1) {
+    milestones.push(n - 1);
+  }
+  for (const target of milestones) {
+    for (let slot = 0; slot < 3; slot++) {
+      while (cur[slot] < target) {
+        cur[slot]++;
+        steps.push(makeStep(levels, cur));
+      }
+    }
+  }
+  return steps;
+}
+
+export function buildEvenSteps(levels = LEVELS) {
+  const n = levels.length;
+  const cur = [0, 0, 0];
+  const steps = [makeStep(levels, cur)];
+  while (cur[0] < n - 1 || cur[1] < n - 1 || cur[2] < n - 1) {
+    if (cur[2] < cur[1]) cur[2]++;
+    else if (cur[1] < cur[0]) cur[1]++;
+    else cur[0]++;
+    steps.push(makeStep(levels, cur));
+  }
+  return steps;
+}
+
+export function buildSingleSteps(levels = LEVELS) {
+  const steps = [];
+  for (let i = 0; i < levels.length; i++) steps.push(makeStep(levels, [i, 0, 0]));
+  return steps;
+}
+
+// Precompute exact per-budget optimum and prefix sums once (~2ms) so both legend averages
+// and pixel-window smoothing run in O(1) per sample.
+export function buildStrategyMetrics(breakpoints, strategies, maxBudget) {
+  const optAtk = new Int32Array(maxBudget + 1);
+  let bpCursor = 0;
+  for (let b = 0; b <= maxBudget; b++) {
+    while (bpCursor + 1 < breakpoints.length && breakpoints[bpCursor + 1].cost <= b) bpCursor++;
+    optAtk[b] = breakpoints[bpCursor].atk;
+  }
+
+  const bpCostSet = new Set(breakpoints.map((bp) => bp.cost));
+  const enriched = strategies.map((s) => {
+    const pref = new Float64Array(maxBudget + 2);
+    let si = 0;
+    for (let b = 0; b <= maxBudget; b++) {
+      while (si + 1 < s.steps.length && s.steps[si + 1].cost <= b) si++;
+      pref[b + 1] = pref[b] + (s.steps[si].atk / optAtk[b]) * 100;
+    }
+    const avgPct = pref[maxBudget + 1] / (maxBudget + 1);
+
+    const costSet = new Set(bpCostSet);
+    for (const st of s.steps) costSet.add(st.cost);
+    const critCosts = [...costSet].sort((a, b) => a - b);
+    const exactPts = critCosts.map((cost) => {
+      const pctAfter = (lookupStep(s.steps, cost).atk / optAtk[cost]) * 100;
+      const pctBefore = cost === 0
+        ? pctAfter
+        : (lookupStep(s.steps, cost - 1).atk / optAtk[cost - 1]) * 100;
+      return { cost, pctBefore, pctAfter };
+    });
+
+    return { ...s, pref, avgPct, exactPts };
+  });
+
+  return { optAtk, strategies: enriched };
+}
+
+export const BREAKPOINTS = buildBreakpoints(LEVELS);
+export const solve = createSolver(BREAKPOINTS);
+
+export const { steps: HULL_STEPS, phases: HULL_PHASES } = buildHullData(LEVELS);
+export const BLOCK5K2_STEPS = buildBlock5k2Steps(LEVELS);
+export const EVEN_STEPS = buildEvenSteps(LEVELS);
+export const SINGLE_STEPS = buildSingleSteps(LEVELS);
+
+export const solveEven = (budget) => lookupStep(EVEN_STEPS, budget);
+export const solveSingle = (budget) => lookupStep(SINGLE_STEPS, budget);
+
+const baseStrategies = [
+  { id: 'hull', name: 'No-respec (Hull)', color: '#4ade80', steps: HULL_STEPS, enabled: true },
+  { id: 'b5k2', name: 'No-respec (5k+2)', color: '#6ea8fe', steps: BLOCK5K2_STEPS, enabled: true },
+  { id: 'even', name: 'Even split', color: '#fbbf24', steps: EVEN_STEPS, enabled: true },
+  { id: 'single', name: 'Single maxed', color: '#f87171', steps: SINGLE_STEPS, enabled: false }
+];
+
+export const { optAtk: OPT_ATK, strategies: STRATEGIES } = buildStrategyMetrics(
+  BREAKPOINTS,
+  baseStrategies,
+  MAX_BUDGET
+);
