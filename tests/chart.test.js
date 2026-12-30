@@ -11,7 +11,7 @@ import {
   fmt,
   solve
 } from '../public/js/solver.js';
-import { computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
+import { PLOT_PAD, computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
 
 function makeMockEl(id, extra = {}) {
   const listeners = new Map();
@@ -54,6 +54,7 @@ function makeMockCanvas(label = 'main') {
   const badCoords = [];
   const dashCalls = [];
   const outOfBounds = [];
+  const texts = [];
   let clipBox = null;
   let lastRect = null;
   let currentMode = '';
@@ -71,6 +72,8 @@ function makeMockCanvas(label = 'main') {
   const ctx = {
     setTransform: (...a) => { calls++; check('setTransform', ...a); },
     clearRect: (...a) => { calls++; check('clearRect', ...a); },
+    translate: (...a) => { calls++; check('translate', ...a); },
+    rotate: (a) => { calls++; check('rotate', a); },
     beginPath: () => { calls++; },
     closePath: () => { calls++; },
     moveTo: (x, y) => { calls++; check('moveTo', x, y); checkClipY(y); },
@@ -81,7 +84,7 @@ function makeMockCanvas(label = 'main') {
     fillRect: (x, y, w, h) => { calls++; check('fillRect', x, y, w, h); },
     strokeRect: (x, y, w, h) => { calls++; check('strokeRect', x, y, w, h); },
     arc: (x, y, r, s, e) => { calls++; check('arc', x, y, r, s, e); },
-    fillText: (_t, x, y) => { calls++; check('fillText', x, y); },
+    fillText: (t, x, y) => { calls++; check('fillText', x, y); texts.push(t); },
     setLineDash: (pattern) => { dashCalls.push(pattern); },
     save: () => {},
     restore: () => { clipBox = null; },
@@ -97,6 +100,7 @@ function makeMockCanvas(label = 'main') {
     badCoords,
     dashCalls,
     outOfBounds,
+    texts,
     setMode: (m) => { currentMode = m; },
     getCalls: () => calls
   };
@@ -152,9 +156,11 @@ describe('createChart rendering and interaction', () => {
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
     const titleEl = makeMockEl('chart-title');
+    const rangeEl = makeMockEl('chart-range');
     const modeSelect = makeMockEl('chart-ymode', { value: 'abs' });
     const btnFocus = makeMockEl('btn-focus');
     const btnFullRange = makeMockEl('btn-full-range');
+    const btnResetZoom = makeMockEl('btn-reset-zoom');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
 
     const chart = createChart({
@@ -165,13 +171,14 @@ describe('createChart rendering and interaction', () => {
       legend,
       tooltip,
       titleEl,
+      rangeEl,
       modeSelect,
       btnSmooth: makeMockEl('btn-smooth'),
       btnExact: makeMockEl('btn-exact'),
       btnLog: makeMockEl('btn-log'),
       btnFocus,
       btnFullRange,
-      btnResetZoom: makeMockEl('btn-reset-zoom'),
+      btnResetZoom,
       strategies,
       optAtk: OPT_ATK,
       optIsEst: OPT_IS_EST,
@@ -252,6 +259,15 @@ describe('createChart rendering and interaction', () => {
     expect(mini.outOfBounds).toEqual([]);
     expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
 
+    // Axis titles and minimap label are drawn
+    expect(main.texts).toContain('Total ATK');
+    expect(main.texts).toContain('% of Smooth Ceiling');
+    expect(main.texts).toContain('ATK / Feed');
+    expect(main.texts).toContain('% of Optimal');
+    expect(main.texts).toContain('Total Pet Feed (log scale)');
+    expect(main.texts).toContain('Total Pet Feed');
+    expect(mini.texts).toContain('Range');
+
     // Re-enable first strategy via legend
     legend.children[1].dispatch('click');
     expect(strategies[0].enabled).toBe(true);
@@ -267,11 +283,14 @@ describe('createChart rendering and interaction', () => {
     expect(titleEl.textContent).toContain('Efficiency');
     expect(legend.children[0].hidden).toBe(false);
 
-    // Near budget centers +/-20% (min +/-1,000) around currentBudget
+    // Near budget centers +/-20% (min +/-1,000) around currentBudget and updates toolbar state
     chart.setBudget(30756);
     btnFocus.dispatch('click');
     expect(chart.state.xMin).toBe(24605);
     expect(chart.state.xMax).toBe(36907);
+    expect(rangeEl.textContent).toBe('24,605 – 36,907 feed');
+    expect(btnFocus.classList.contains('active')).toBe(true);
+    expect(btnResetZoom.disabled).toBe(false);
 
     chart.setBudget(500);
     btnFocus.dispatch('click');
@@ -284,8 +303,8 @@ describe('createChart rendering and interaction', () => {
     chart.state.fullRange = false;
     chart.state.xMin = 20000;
     chart.state.xMax = 40000;
-    const plotW = 720 - 48 - 14;
-    const pxOf = (b) => 48 + (b / VERIFIED_MAX_BUDGET) * plotW;
+    const plotW = 720 - PLOT_PAD.left - PLOT_PAD.right;
+    const pxOf = (b) => PLOT_PAD.left + (b / VERIFIED_MAX_BUDGET) * plotW;
 
     // Pan right by ~100px
     const panStart = pxOf(30000);
@@ -315,5 +334,7 @@ describe('createChart rendering and interaction', () => {
     mini.canvas.dispatch('dblclick');
     expect(chart.state.xMin).toBe(0);
     expect(chart.state.xMax).toBe(VERIFIED_MAX_BUDGET);
+    expect(btnFocus.classList.contains('active')).toBe(false);
+    expect(btnResetZoom.disabled).toBe(true);
   });
 });

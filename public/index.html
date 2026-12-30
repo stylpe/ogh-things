@@ -28,11 +28,13 @@
 
   <section class="card">
     <div class="input-row">
-      <label class="icon-label" for="feed">
-        <img class="px-icon" src="./assets/pet-feed.png" width="16" height="16" alt="" aria-hidden="true">
-        <span>Unspent Feed</span>
-      </label>
-      <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
+      <div class="field-group">
+        <label class="icon-label" for="feed">
+          <img class="px-icon" src="./assets/pet-feed.png" width="16" height="16" alt="" aria-hidden="true">
+          <span>Unspent Feed</span>
+        </label>
+        <input id="feed" type="number" min="0" step="1" value="51" inputmode="numeric">
+      </div>
       <span class="feed-op" aria-hidden="true">+</span>
       <div class="lv-group">
         <label class="icon-label" for="pet1">
@@ -47,7 +49,7 @@
     </div>
 
     <div class="hero">
-      <div class="stat">
+      <div class="stat stat-primary">
         <div class="k"><img class="px-icon" src="./assets/pet-slots.png" width="14" height="14" alt="" aria-hidden="true"><span>Optimal Levels</span></div>
         <div class="v accent" id="opt-levels">—</div>
       </div>
@@ -71,37 +73,53 @@
   </section>
 
   <section class="card">
-    <table>
-      <thead>
-        <tr>
-          <th>Strategy</th>
-          <th>Levels</th>
-          <th>ATK</th>
-          <th>HP</th>
-          <th>Used</th>
-          <th>vs. Optimal</th>
-        </tr>
-      </thead>
-      <tbody id="cmp-body"></tbody>
-    </table>
+    <div class="card-head">
+      <span class="card-title">Strategy Comparison</span>
+      <span class="muted card-sub">At current total feed</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Levels</th>
+            <th>ATK</th>
+            <th>HP</th>
+            <th>Used</th>
+            <th>vs. Optimal</th>
+          </tr>
+        </thead>
+        <tbody id="cmp-body"></tbody>
+      </table>
+    </div>
   </section>
 
   <section class="card">
     <div class="chart-head">
       <span class="chart-title" id="chart-title">Total ATK vs. Pet Feed</span>
-      <div class="chart-controls">
+      <span class="chart-range mono muted" id="chart-range"></span>
+    </div>
+    <div class="chart-toolbar">
+      <div class="ctrl-group">
+        <label class="ctrl-label" for="chart-ymode">Y-Axis</label>
         <select id="chart-ymode" aria-label="Y-axis transform">
           <option value="abs" selected>Absolute ATK</option>
           <option value="ceiling">Smooth ceiling %</option>
           <option value="eff">ATK / Feed</option>
           <option value="rel">Relative %</option>
         </select>
+      </div>
+      <div class="seg-group" role="group" aria-label="Curve detail">
         <button type="button" id="btn-exact" class="active">Exact</button>
         <button type="button" id="btn-smooth">Smooth</button>
-        <button type="button" id="btn-log" class="active">Log X</button>
-        <button type="button" id="btn-focus">Near budget</button>
-        <button type="button" id="btn-full-range">Lv. 80 (est.)</button>
-        <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
+      </div>
+      <div class="ctrl-group">
+        <button type="button" id="btn-log" class="active" title="Toggle logarithmic X-axis">Log X</button>
+        <button type="button" id="btn-full-range" title="Include extrapolated Lv. 57–80 range">Lv. 80 (est.)</button>
+      </div>
+      <div class="ctrl-group ctrl-zoom">
+        <button type="button" id="btn-focus" title="Zoom to ±20% around your current feed">Near budget</button>
+        <button type="button" id="btn-reset-zoom">Reset zoom</button>
       </div>
     </div>
     <div class="chart-legend" id="chart-legend"></div>
@@ -122,18 +140,20 @@
         Mathematically optimal zero-respec order derived from the upper concave hull of single-pet ATK vs. feed.
         Level evenly across +1 steps; across multi-level jumps, push one pet all the way to the target before starting the next.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Phase</th>
-            <th>Rule</th>
-            <th>Target</th>
-            <th>End Feed</th>
-            <th>End ATK</th>
-          </tr>
-        </thead>
-        <tbody id="hull-body"></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Phase</th>
+              <th>Rule</th>
+              <th>Target</th>
+              <th>End Feed</th>
+              <th>End ATK</th>
+            </tr>
+          </thead>
+          <tbody id="hull-body"></tbody>
+        </table>
+      </div>
     </details>
   </section>
 
@@ -165,19 +185,21 @@
   <section class="card">
     <details>
       <summary id="ref-summary">Full Stat &amp; Cost Table</summary>
-      <table>
-        <thead>
-          <tr>
-            <th>Lv</th>
-            <th>ATK</th>
-            <th>HP</th>
-            <th>Next Cost</th>
-            <th>Cum. Cost</th>
-            <th>ΔATK / Feed</th>
-          </tr>
-        </thead>
-        <tbody id="ref-body"></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Lv</th>
+              <th>ATK</th>
+              <th>HP</th>
+              <th>Next Cost</th>
+              <th>Cum. Cost</th>
+              <th>ΔATK / Feed</th>
+            </tr>
+          </thead>
+          <tbody id="ref-body"></tbody>
+        </table>
+      </div>
     </details>
   </section>
 

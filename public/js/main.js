@@ -68,6 +68,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     legend: chartLegend,
     tooltip: doc.getElementById('chart-tooltip'),
     titleEl: doc.getElementById('chart-title'),
+    rangeEl: doc.getElementById('chart-range'),
     modeSelect: doc.getElementById('chart-ymode'),
     btnSmooth: doc.getElementById('btn-smooth'),
     btnExact: doc.getElementById('btn-exact'),
@@ -209,13 +210,14 @@ export function initApp(doc = document, storage = localStorage, win = window) {
       nextBox.hidden = true;
     }
 
+    const colorById = new Map(STRATEGIES.map((s) => [s.id, s.color]));
     const rows = [
-      ['Optimal', best],
-      ['No-respec (Hull)', hull],
-      ['No-respec (5k+2)', block5k2],
-      ['Even split', even],
-      ['Two maxed', two],
-      ['Single maxed', single]
+      ['Optimal', best, '#e6e8ee'],
+      ['No-respec (Hull)', hull, colorById.get('hull')],
+      ['No-respec (5k+2)', block5k2, colorById.get('b5k2')],
+      ['Even split', even, colorById.get('even')],
+      ['Two maxed', two, colorById.get('two')],
+      ['Single maxed', single, colorById.get('single')]
     ];
 
     const anyEst =
@@ -241,15 +243,16 @@ export function initApp(doc = document, storage = localStorage, win = window) {
       capBox.hidden = true;
     }
 
-    doc.getElementById('cmp-body').innerHTML = rows.map(([name, r]) => {
+    doc.getElementById('cmp-body').innerHTML = rows.map(([name, r, color]) => {
       const diff = r.atk - best.atk;
       const pct = best.atk ? ((diff / best.atk) * 100).toFixed(1) : '0.0';
       const diffCell = diff === 0
         ? '<span class="good">Best</span>'
         : `<span class="muted">${fmt(diff)} (${pct}%)</span>`;
       const est = r.lvs[0] > VERIFIED_MAX_LV;
-      return `<tr>
-        <td>${name}${estTag(est)}</td>
+      const dot = `<span class="legend-dot" style="background:${color}"></span>`;
+      return `<tr${diff === 0 ? ' class="best-row"' : ''}>
+        <td><span class="strat-name">${dot}${name}${estTag(est)}</span></td>
         <td class="mono">${r.lvs.join(' / ')}</td>
         <td class="mono">${fmt(r.atk)}</td>
         <td class="mono">${fmt(r.atk * 5)}</td>

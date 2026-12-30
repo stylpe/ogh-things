@@ -166,6 +166,8 @@ describe('app integration', () => {
     expect(chart.state.logX).toBe(true);
     expect(chart.state.xMin).toBe(24605);
     expect(chart.state.xMax).toBe(36907);
+    expect(elements.get('chart-range').textContent).toBe('24,605 – 36,907 feed');
+    expect(elements.get('btn-focus').classList.contains('active')).toBe(true);
     const cmpBody = elements.get('cmp-body');
     expect(cmpBody.children.length).toBe(6);
     expect(cmpBody.innerHTML).toContain('Two maxed');

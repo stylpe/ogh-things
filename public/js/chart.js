@@ -1,4 +1,6 @@
 export const LOG_K = 100;
+export const PLOT_PAD = { top: 20, right: 14, bottom: 42, left: 64 };
+export const MINIMAP_PAD = { top: 5, right: 14, bottom: 5, left: 64 };
 
 export function fmtFeedShort(n) {
   const r = Math.round(n);
@@ -85,6 +87,7 @@ export function createChart({
   legend,
   tooltip,
   titleEl,
+  rangeEl,
   modeSelect,
   btnSmooth,
   btnExact,
@@ -142,10 +145,18 @@ export function createChart({
     return atk;
   }
 
+  function getFocusBounds() {
+    const bCur = Math.max(0, Math.min(maxBudget, Math.round(currentBudget)));
+    const half = Math.max(1000, Math.round(bCur * 0.2));
+    const a = Math.max(0, bCur - half);
+    const b = Math.min(maxBudget, Math.max(a + 2000, bCur + half));
+    return [a, b];
+  }
+
   function getPlotMetrics() {
-    const pad = { top: 14, right: 14, bottom: 26, left: 48 };
+    const pad = PLOT_PAD;
     const cssW = wrap.clientWidth || 680;
-    const cssH = wrap.clientHeight || 270;
+    const cssH = wrap.clientHeight || 296;
     const plotW = Math.max(1, cssW - pad.left - pad.right);
     const plotH = Math.max(1, cssH - pad.top - pad.bottom);
     const tMin = state.logX ? Math.log(state.xMin + LOG_K) : state.xMin;
@@ -171,6 +182,16 @@ export function createChart({
     btnExact.classList.toggle('active', !state.smooth);
     btnLog.classList.toggle('active', state.logX);
     if (btnFullRange) btnFullRange.classList.toggle('active', state.fullRange);
+    if (btnFocus) {
+      const [fa, fb] = getFocusBounds();
+      btnFocus.classList.toggle('active', state.xMin === fa && state.xMax === fb);
+    }
+    if (btnResetZoom) {
+      btnResetZoom.disabled = state.xMin === 0 && state.xMax === getDefaultMax();
+    }
+    if (rangeEl) {
+      rangeEl.textContent = `${fmt(Math.round(state.xMin))} – ${fmt(Math.round(state.xMax))} feed`;
+    }
     if (optLegendBtn) optLegendBtn.hidden = state.yMode === 'rel';
   }
 
@@ -213,8 +234,9 @@ export function createChart({
 
     const hx = xToPx(b);
     const tipW = tooltip.offsetWidth || 280;
-    const placeLeft = hx + 14 + tipW > cssW ? Math.max(pad.left, hx - tipW - 14) : hx + 14;
-    tooltip.style.left = `${placeLeft}px`;
+    const maxLeft = Math.max(pad.left, cssW - tipW - pad.right);
+    const rawLeft = hx + 14 + tipW > cssW - pad.right ? hx - tipW - 14 : hx + 14;
+    tooltip.style.left = `${Math.max(pad.left, Math.min(maxLeft, rawLeft))}px`;
   }
 
   function buildExactPts(exactList, x0, x1, startY, endY, startEst, endEst, yBeforeKey, yAfterKey, xToPx) {
@@ -291,7 +313,7 @@ export function createChart({
   }
 
   function getMinimapMetrics() {
-    const pad = { top: 4, right: 14, bottom: 4, left: 48 };
+    const pad = MINIMAP_PAD;
     const cssW = (minimapWrap && minimapWrap.clientWidth) || wrap.clientWidth || 680;
     const cssH = (minimapWrap && minimapWrap.clientHeight) || 48;
     const plotW = Math.max(1, cssW - pad.left - pad.right);
@@ -327,6 +349,12 @@ export function createChart({
     ctx.strokeStyle = '#262b36';
     ctx.lineWidth = 1;
     ctx.strokeRect(pad.left + 0.5, pad.top + 0.5, Math.max(1, plotW - 1), Math.max(1, plotH - 1));
+
+    ctx.font = '600 10px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillStyle = '#7b8499';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Range', pad.left - 8, pad.top + plotH / 2);
 
     const mode = state.yMode;
     const stride = 3;
@@ -630,8 +658,13 @@ export function createChart({
         ctx.moveTo(pad.left, py);
         ctx.lineTo(pad.left + plotW, py);
         ctx.stroke();
+        ctx.strokeStyle = '#323846';
+        ctx.beginPath();
+        ctx.moveTo(pad.left - 3, py);
+        ctx.lineTo(pad.left, py);
+        ctx.stroke();
         ctx.fillStyle = '#8b93a7';
-        ctx.fillText(y < 1 ? y.toFixed(2).replace(/0$/, '') : String(y), pad.left - 6, py);
+        ctx.fillText(y < 1 ? y.toFixed(2).replace(/0$/, '') : String(y), pad.left - 8, py);
         lastPy = py;
       }
     } else {
@@ -648,9 +681,15 @@ export function createChart({
         ctx.moveTo(pad.left, py);
         ctx.lineTo(pad.left + plotW, py);
         ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#323846';
+        ctx.beginPath();
+        ctx.moveTo(pad.left - 3, py);
+        ctx.lineTo(pad.left, py);
+        ctx.stroke();
         ctx.fillStyle = isRef ? '#e6e8ee' : '#8b93a7';
         const label = isPct ? `${y}%` : mode === 'eff' ? y.toFixed(effDecimals) : fmtFeedShort(y);
-        ctx.fillText(label, pad.left - 6, py);
+        ctx.fillText(label, pad.left - 8, py);
       }
     }
     ctx.setLineDash([]);
@@ -671,9 +710,43 @@ export function createChart({
       ctx.moveTo(px, pad.top);
       ctx.lineTo(px, pad.top + plotH);
       ctx.stroke();
+      ctx.strokeStyle = '#323846';
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top + plotH);
+      ctx.lineTo(px, pad.top + plotH + 3);
+      ctx.stroke();
       ctx.fillText(label, px, pad.top + plotH + 7);
       lastLabelRight = px + halfW;
     }
+
+    // Crisp axis lines
+    ctx.strokeStyle = '#323846';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left + 0.5, pad.top);
+    ctx.lineTo(pad.left + 0.5, pad.top + plotH + 0.5);
+    ctx.lineTo(pad.left + plotW, pad.top + plotH + 0.5);
+    ctx.stroke();
+
+    // Axis titles
+    const yAxisLabels = {
+      abs: 'Total ATK',
+      ceiling: '% of Smooth Ceiling',
+      eff: useLogY ? 'ATK / Feed (log)' : 'ATK / Feed',
+      rel: '% of Optimal'
+    };
+    ctx.font = '600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillStyle = '#9aa3b8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.save();
+    ctx.translate(13, pad.top + plotH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(yAxisLabels[mode] || 'Total ATK', 0, 0);
+    ctx.restore();
+
+    ctx.textBaseline = 'top';
+    ctx.fillText(state.logX ? 'Total Pet Feed (log scale)' : 'Total Pet Feed', pad.left + plotW / 2, pad.top + plotH + 26);
 
     // Current budget vertical marker
     if (currentBudget >= state.xMin && currentBudget <= state.xMax) {
@@ -686,6 +759,12 @@ export function createChart({
       ctx.lineTo(cx, pad.top + plotH);
       ctx.stroke();
       ctx.setLineDash([]);
+      const labelX = Math.max(pad.left + 14, Math.min(pad.left + plotW - 14, cx));
+      ctx.font = '600 10px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.fillStyle = '#6ea8fe';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('You', labelX, pad.top - 5);
     }
 
     // Drag zoom selection box
@@ -742,7 +821,6 @@ export function createChart({
     }
     ctx.restore();
 
-    btnResetZoom.hidden = state.xMin === 0 && state.xMax === getDefaultMax();
     drawMinimap();
   }
 
@@ -754,6 +832,7 @@ export function createChart({
     const optBtn = doc.createElement('button');
     optBtn.type = 'button';
     optBtn.className = `legend-btn${state.showOptimal ? '' : ' off'}`;
+    optBtn.title = 'Click to show/hide';
     optBtn.hidden = state.yMode === 'rel';
     const optDot = doc.createElement('span');
     optDot.className = 'legend-dot';
@@ -772,6 +851,7 @@ export function createChart({
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = `legend-btn${s.enabled ? '' : ' off'}`;
+      btn.title = 'Click to show/hide';
       const dot = doc.createElement('span');
       dot.className = 'legend-dot';
       dot.style.background = s.color;
@@ -799,10 +879,7 @@ export function createChart({
   }
 
   function focusBudget() {
-    const bCur = Math.max(0, Math.min(maxBudget, Math.round(currentBudget)));
-    const half = Math.max(1000, Math.round(bCur * 0.2));
-    const a = Math.max(0, bCur - half);
-    const b = Math.min(maxBudget, Math.max(a + 2000, bCur + half));
+    const [a, b] = getFocusBounds();
     if (b > verifiedMaxBudget) state.fullRange = true;
     state.xMin = a;
     state.xMax = b;
