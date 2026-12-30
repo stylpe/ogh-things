@@ -14,13 +14,11 @@ import {
   HULL_PHASES,
   HULL_STEPS,
   STRATEGIES,
-  TWO_STEPS,
   buildBlock5k2Steps,
   buildBreakpoints,
   buildEvenSteps,
   buildHullData,
   buildStrategyMetrics,
-  buildTwoMaxedSteps,
   createSolver,
   solve,
   solveEven,
@@ -150,8 +148,7 @@ describe('strategies and metrics', () => {
     const cases = [
       [HULL_STEPS, 238],
       [BLOCK5K2_STEPS, 238],
-      [EVEN_STEPS, 238],
-      [TWO_STEPS, 159]
+      [EVEN_STEPS, 238]
     ];
     for (const [steps, expectedLen] of cases) {
       expect(steps.length).toBe(expectedLen);
@@ -162,14 +159,22 @@ describe('strategies and metrics', () => {
     }
   });
 
-  test('Two maxed levels pets 1 & 2 evenly while keeping pet 3 at Lv. 1', () => {
+  test('Two maxed levels pets 1 & 2 evenly and spends leftover feed on pet 3', () => {
     expect(solveTwo(0).lvs).toEqual([1, 1, 1]);
-    expect(solveTwo(30756).lvs).toEqual([48, 47, 1]);
-    expect(solveTwo(MAX_BUDGET).lvs).toEqual([80, 80, 1]);
-    for (const st of TWO_STEPS) {
-      expect(st.lvs[2]).toBe(1);
-      expect(st.lvs[0] - st.lvs[1]).toBeLessThanOrEqual(1);
-      expect(st.lvs[0] - st.lvs[1]).toBeGreaterThanOrEqual(0);
+    expect(solveTwo(30756).lvs).toEqual([48, 47, 9]);
+    expect(solveTwo(MAX_BUDGET).lvs).toEqual([80, 80, 80]);
+
+    const two = STRATEGIES.find((s) => s.id === 'two');
+    const samples = [0, 1, 50, 1000, 9045, 30670, 30756, 56975, 86475, 150000, 243090, MAX_BUDGET];
+    for (const b of samples) {
+      const r = solveTwo(b);
+      expect(r.lvs[0] - r.lvs[1]).toBeGreaterThanOrEqual(0);
+      expect(r.lvs[0] - r.lvs[1]).toBeLessThanOrEqual(1);
+      expect(r.lvs[2]).toBeLessThanOrEqual(r.lvs[1]);
+      expect(r.cost).toBeLessThanOrEqual(b);
+      const prefPct = two.pref[b + 1] - two.pref[b];
+      const expPct = (r.atk / solve(b).best.atk) * 100;
+      expect(prefPct).toBeCloseTo(expPct, 6);
     }
   });
 
@@ -195,7 +200,8 @@ describe('strategies and metrics', () => {
     expect(verAvg(byId.hull)).toBeCloseTo(99.00, 1);
     expect(verAvg(byId.b5k2)).toBeCloseTo(98.93, 1);
     expect(verAvg(byId.even)).toBeCloseTo(98.63, 1);
-    expect(verAvg(byId.two)).toBeCloseTo(94.38, 1);
+    expect(verAvg(byId.two)).toBeGreaterThan(verAvg(byId.single));
+    expect(verAvg(byId.two)).toBeLessThan(verAvg(byId.even));
     expect(verAvg(byId.single)).toBeCloseTo(92.51, 1);
   });
 
@@ -216,20 +222,19 @@ describe('strategies and metrics', () => {
     const { steps: hullSteps, phases } = buildHullData(synthLevels);
     const b5k2Steps = buildBlock5k2Steps(synthLevels);
     const evenSteps = buildEvenSteps(synthLevels);
-    const twoSteps = buildTwoMaxedSteps(synthLevels);
 
     expect(synthLevels[5].estimated).toBe(false);
     expect(synthLevels[6].estimated).toBe(true);
     expect(hullSteps.length).toBe(22);
     expect(b5k2Steps.length).toBe(22);
     expect(evenSteps.length).toBe(22);
-    expect(twoSteps.length).toBe(15);
     expect(phases[phases.length - 1].endLv).toBe(8);
 
     const { strategies } = buildStrategyMetrics(
       synthBps,
       [
         { id: 'hull', name: 'Hull', color: '#4ade80', steps: hullSteps, enabled: true },
+        { id: 'two', name: 'Two', color: '#c084fc', kind: 'two', enabled: true },
         { id: 'single', name: 'Single', color: '#f87171', kind: 'single', enabled: true }
       ],
       synthMax,
@@ -239,5 +244,7 @@ describe('strategies and metrics', () => {
     expect(strategies[0].avgPct).toBeGreaterThan(95);
     expect(strategies[1].avgPct).toBeGreaterThan(70);
     expect(strategies[1].isEst[synthMax]).toBe(1);
+    expect(strategies[2].avgPct).toBeGreaterThan(70);
+    expect(strategies[2].isEst[synthMax]).toBe(1);
   });
 });

@@ -171,16 +171,35 @@ export function buildEvenSteps(levels = LEVELS) {
   return steps;
 }
 
-export function buildTwoMaxedSteps(levels = LEVELS) {
-  const n = levels.length;
-  const cur = [0, 0, 0];
-  const steps = [makeStep(levels, cur)];
-  while (cur[0] < n - 1 || cur[1] < n - 1) {
-    if (cur[1] < cur[0]) cur[1]++;
-    else cur[0]++;
-    steps.push(makeStep(levels, cur));
+// Level pets 1 & 2 evenly as high as possible, then spend leftover feed on pet 3 (p3 <= p2).
+export function solveTwoFor(levels, budget) {
+  let lo = 0;
+  let hi = levels.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (levels[mid].cumCost * 2 <= budget) lo = mid;
+    else hi = mid - 1;
   }
-  return steps;
+  let p1 = lo;
+  const p2 = lo;
+  if (p1 + 1 < levels.length && levels[p1 + 1].cumCost + levels[p2].cumCost <= budget) {
+    p1++;
+  }
+  const cost12 = levels[p1].cumCost + levels[p2].cumCost;
+  const rem = budget - cost12;
+  lo = 0;
+  hi = p2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (levels[mid].cumCost <= rem) lo = mid;
+    else hi = mid - 1;
+  }
+  const p3 = lo;
+  return {
+    atk: levels[p1].atk + levels[p2].atk + levels[p3].atk,
+    cost: cost12 + levels[p3].cumCost,
+    lvs: [p1 + 1, p2 + 1, p3 + 1]
+  };
 }
 
 // Max pet 1 first, then spend leftover feed on pet 2 (pet 3 stays Lv. 1).
@@ -252,6 +271,29 @@ export function buildStrategyMetrics(
         pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
         isEst[b] = optIsEst[b] || (p1 + 1 > verifiedMaxLv ? 1 : 0);
       }
+    } else if (s.kind === 'two') {
+      evalAt = (b) => solveTwoFor(levels, b);
+      let p1 = 0;
+      let p2 = 0;
+      let p3 = 0;
+      for (let b = 0; b <= maxBudget; b++) {
+        const nextP1 = p2 < p1 ? p1 : p1 + 1;
+        const nextP2 = p2 < p1 ? p2 + 1 : p2;
+        if (nextP1 < levels.length && levels[nextP1].cumCost + levels[nextP2].cumCost <= b) {
+          p1 = nextP1;
+          p2 = nextP2;
+          p3 = 0;
+          costSet.add(b);
+        }
+        const cost12 = levels[p1].cumCost + levels[p2].cumCost;
+        while (p3 + 1 <= p2 && b - cost12 >= levels[p3 + 1].cumCost) {
+          p3++;
+          costSet.add(b);
+        }
+        const atk = levels[p1].atk + levels[p2].atk + levels[p3].atk;
+        pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
+        isEst[b] = optIsEst[b] || (p1 + 1 > verifiedMaxLv ? 1 : 0);
+      }
     } else {
       evalAt = (b) => lookupStep(s.steps, b);
       for (const st of s.steps) costSet.add(st.cost);
@@ -291,17 +333,16 @@ export const solve = createSolver(BREAKPOINTS);
 export const { steps: HULL_STEPS, phases: HULL_PHASES } = buildHullData(LEVELS);
 export const BLOCK5K2_STEPS = buildBlock5k2Steps(LEVELS);
 export const EVEN_STEPS = buildEvenSteps(LEVELS);
-export const TWO_STEPS = buildTwoMaxedSteps(LEVELS);
 
 export const solveEven = (budget) => lookupStep(EVEN_STEPS, budget);
-export const solveTwo = (budget) => lookupStep(TWO_STEPS, budget);
+export const solveTwo = (budget) => solveTwoFor(LEVELS, budget);
 export const solveSingle = (budget) => solveSingleFor(LEVELS, budget);
 
 const baseStrategies = [
   { id: 'hull', name: 'No-respec (Hull)', color: '#4ade80', steps: HULL_STEPS, enabled: true },
   { id: 'b5k2', name: 'No-respec (5k+2)', color: '#6ea8fe', steps: BLOCK5K2_STEPS, enabled: true },
   { id: 'even', name: 'Even split', color: '#fbbf24', steps: EVEN_STEPS, enabled: true },
-  { id: 'two', name: 'Two maxed', color: '#c084fc', steps: TWO_STEPS, enabled: true },
+  { id: 'two', name: 'Two maxed', color: '#c084fc', kind: 'two', enabled: true },
   { id: 'single', name: 'Single maxed', color: '#f87171', kind: 'single', enabled: true }
 ];
 

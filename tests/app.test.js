@@ -164,7 +164,7 @@ describe('app integration', () => {
     const cmpBody = elements.get('cmp-body');
     expect(cmpBody.children.length).toBe(6);
     expect(cmpBody.innerHTML).toContain('Two maxed');
-    expect(cmpBody.innerHTML).toContain('48 / 47 / 1');
+    expect(cmpBody.innerHTML).toContain('48 / 47 / 9');
     expect(cmpBody.innerHTML).toContain('56 / 26 / 1');
   });
 
