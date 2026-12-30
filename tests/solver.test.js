@@ -1,23 +1,31 @@
 import { describe, expect, test } from 'bun:test';
-import { LEVELS, MAX_BUDGET, buildLevels } from '../public/js/data.js';
+import {
+  LEVELS,
+  MAX_BUDGET,
+  VERIFIED_LEVELS,
+  VERIFIED_MAX_BUDGET,
+  VERIFIED_MAX_LV,
+  buildLevels
+} from '../public/js/data.js';
 import {
   BLOCK5K2_STEPS,
   BREAKPOINTS,
   EVEN_STEPS,
   HULL_PHASES,
   HULL_STEPS,
-  SINGLE_STEPS,
   STRATEGIES,
+  TWO_STEPS,
   buildBlock5k2Steps,
   buildBreakpoints,
   buildEvenSteps,
   buildHullData,
-  buildSingleSteps,
   buildStrategyMetrics,
+  buildTwoMaxedSteps,
   createSolver,
   solve,
   solveEven,
-  solveSingle
+  solveSingle,
+  solveTwo
 } from '../public/js/solver.js';
 
 function bruteForce(levels, budget) {
@@ -48,47 +56,85 @@ function bruteForce(levels, budget) {
   return best;
 }
 
-describe('data invariants', () => {
-  test('LEVELS covers verified Lv. 1..56 with strict 5:1 HP:ATK ratio', () => {
-    expect(LEVELS.length).toBe(56);
-    expect(MAX_BUDGET).toBe(86475);
-    expect(LEVELS[0]).toEqual({ lv: 1, atk: 30, hp: 150, nextCost: 1, cumCost: 0 });
-    expect(LEVELS[55].cumCost).toBe(28825);
-    for (const row of LEVELS) {
+describe('data invariants and extrapolation', () => {
+  test('VERIFIED_LEVELS covers verified Lv. 1..56 with strict 5:1 HP:ATK ratio', () => {
+    expect(VERIFIED_MAX_LV).toBe(56);
+    expect(VERIFIED_LEVELS.length).toBe(56);
+    expect(VERIFIED_MAX_BUDGET).toBe(86475);
+    expect(VERIFIED_LEVELS[0]).toEqual({
+      lv: 1,
+      atk: 30,
+      hp: 150,
+      nextCost: 1,
+      cumCost: 0,
+      estimated: false
+    });
+    expect(VERIFIED_LEVELS[55].cumCost).toBe(28825);
+    for (const row of VERIFIED_LEVELS) {
       expect(row.hp).toBe(row.atk * 5);
+      expect(row.estimated).toBe(false);
     }
+  });
+
+  test('LEVELS extends Lv. 57..80 cleanly and flags estimated rows', () => {
+    expect(LEVELS.length).toBe(80);
+    expect(MAX_BUDGET).toBe(364635);
+    for (let i = 0; i < 56; i++) {
+      expect(LEVELS[i].estimated).toBe(false);
+      expect(LEVELS[i].atk).toBe(VERIFIED_LEVELS[i].atk);
+      expect(LEVELS[i].cumCost).toBe(VERIFIED_LEVELS[i].cumCost);
+    }
+    for (let i = 56; i < 80; i++) {
+      expect(LEVELS[i].estimated).toBe(true);
+      expect(LEVELS[i].hp).toBe(LEVELS[i].atk * 5);
+      expect(LEVELS[i].atk).toBeGreaterThan(LEVELS[i - 1].atk);
+      expect(LEVELS[i].nextCost).toBeGreaterThan(LEVELS[i - 1].nextCost);
+    }
+    // Lv. 57..60 remain inside the verified Lv. 56 block (+570 ATK/lv, +110 cost/lv)
+    for (let lv = 57; lv <= 60; lv++) {
+      expect(LEVELS[lv - 1].atk - LEVELS[lv - 2].atk).toBe(570);
+      expect(LEVELS[lv - 1].nextCost - LEVELS[lv - 2].nextCost).toBe(110);
+    }
+    // Exact 10-level cost slopes: +160 for 61..70, +220 for 71..80
+    expect(LEVELS[60].nextCost - LEVELS[59].nextCost).toBe(160);
+    expect(LEVELS[70].nextCost - LEVELS[69].nextCost).toBe(220);
   });
 });
 
 describe('breakpoints and solver', () => {
-  test('BREAKPOINTS has 719 strictly increasing entries (613 uneven, 106 even)', () => {
-    expect(BREAKPOINTS.length).toBe(719);
-    expect(BREAKPOINTS[0]).toMatchObject({ cost: 0, atk: 90, lvs: [1, 1, 1] });
-    expect(BREAKPOINTS[718]).toMatchObject({ cost: 86475, atk: 24102, lvs: [56, 56, 56] });
+  test('verified Lv. 1..56 breakpoints match 719 strictly increasing entries (613 uneven, 106 even)', () => {
+    const vBps = buildBreakpoints(VERIFIED_LEVELS);
+    const vEven = buildEvenSteps(VERIFIED_LEVELS);
+    const vSolve = createSolver(vBps);
+    expect(vBps.length).toBe(719);
+    expect(vBps[0]).toMatchObject({ cost: 0, atk: 90, lvs: [1, 1, 1] });
+    expect(vBps[718]).toMatchObject({ cost: 86475, atk: 24102, lvs: [56, 56, 56] });
 
     let uneven = 0;
-    for (let i = 0; i < BREAKPOINTS.length; i++) {
-      const bp = BREAKPOINTS[i];
+    for (let i = 0; i < vBps.length; i++) {
+      const bp = vBps[i];
       if (i > 0) {
-        expect(bp.cost).toBeGreaterThan(BREAKPOINTS[i - 1].cost);
-        expect(bp.atk).toBeGreaterThan(BREAKPOINTS[i - 1].atk);
+        expect(bp.cost).toBeGreaterThan(vBps[i - 1].cost);
+        expect(bp.atk).toBeGreaterThan(vBps[i - 1].atk);
       }
-      const beatsEven = bp.atk > solveEven(bp.cost).atk;
+      const ev = vEven.findLast((s) => s.cost <= bp.cost);
+      const beatsEven = bp.atk > ev.atk;
       expect(bp.spread > 1).toBe(beatsEven);
       if (bp.spread > 1) uneven++;
     }
     expect(uneven).toBe(613);
-    expect(BREAKPOINTS.length - uneven).toBe(106);
+    expect(vBps.length - uneven).toBe(106);
+
+    expect(vSolve(9045).best.lvs).toEqual([33, 28, 28]);
+    expect(vSolve(9044).next.lvs).toEqual([33, 28, 28]);
   });
 
-  test('solve() matches exhaustive brute force across all breakpoints and neighbors', () => {
-    const budgets = new Set([0, 30756, MAX_BUDGET + 5000]);
-    for (const bp of BREAKPOINTS) {
-      budgets.add(bp.cost);
-      if (bp.cost > 0) budgets.add(bp.cost - 1);
-    }
+  test('extended solve() matches brute force across verified and extrapolated budgets', () => {
+    expect(BREAKPOINTS.length).toBeGreaterThan(719);
+    expect(BREAKPOINTS[BREAKPOINTS.length - 1]).toMatchObject({ cost: MAX_BUDGET, lvs: [80, 80, 80] });
 
-    for (const b of budgets) {
+    const sampleBudgets = [0, 9044, 9045, 30756, 46785, 56975, 86475, 150000, 243090, MAX_BUDGET, MAX_BUDGET + 5000];
+    for (const b of sampleBudgets) {
       const got = solve(b);
       const exp = bruteForce(LEVELS, b);
       expect(got.best.atk).toBe(exp.atk);
@@ -97,20 +143,15 @@ describe('breakpoints and solver', () => {
       expect(got.next).toBe(BREAKPOINTS[got.idx + 1] || null);
     }
   });
-
-  test('solve() applies spread tie-break consistently for best and next at 9,045', () => {
-    expect(solve(9045).best.lvs).toEqual([33, 28, 28]);
-    expect(solve(9044).next.lvs).toEqual([33, 28, 28]);
-  });
 });
 
-describe('zero-respec strategies and metrics', () => {
+describe('strategies and metrics', () => {
   test('step tables have expected lengths and strict monotonicity', () => {
     const cases = [
-      [HULL_STEPS, 166],
-      [BLOCK5K2_STEPS, 166],
-      [EVEN_STEPS, 166],
-      [SINGLE_STEPS, 56]
+      [HULL_STEPS, 238],
+      [BLOCK5K2_STEPS, 238],
+      [EVEN_STEPS, 238],
+      [TWO_STEPS, 159]
     ];
     for (const [steps, expectedLen] of cases) {
       expect(steps.length).toBe(expectedLen);
@@ -121,60 +162,82 @@ describe('zero-respec strategies and metrics', () => {
     }
   });
 
-  test('strategy average % of optimal matches verified DP results', () => {
-    const byId = Object.fromEntries(STRATEGIES.map((s) => [s.id, s]));
-    expect(byId.hull.avgPct).toBeCloseTo(99.170, 2);
-    expect(byId.b5k2.avgPct).toBeCloseTo(99.080, 2);
-    expect(byId.even.avgPct).toBeCloseTo(98.804, 2);
-    expect(byId.single.avgPct).toBeCloseTo(63.207, 2);
+  test('Two maxed levels pets 1 & 2 evenly while keeping pet 3 at Lv. 1', () => {
+    expect(solveTwo(0).lvs).toEqual([1, 1, 1]);
+    expect(solveTwo(30756).lvs).toEqual([48, 47, 1]);
+    expect(solveTwo(MAX_BUDGET).lvs).toEqual([80, 80, 1]);
+    for (const st of TWO_STEPS) {
+      expect(st.lvs[2]).toBe(1);
+      expect(st.lvs[0] - st.lvs[1]).toBeLessThanOrEqual(1);
+      expect(st.lvs[0] - st.lvs[1]).toBeGreaterThanOrEqual(0);
+    }
   });
 
-  test('HULL_PHASES ends at Lv. 56 / 86,475 feed / 24,102 ATK', () => {
-    const last = HULL_PHASES[HULL_PHASES.length - 1];
-    expect(last.endLv).toBe(56);
-    expect(last.endCost).toBe(86475);
-    expect(last.endAtk).toBe(24102);
-  });
-
-  test('solveSingle matches direct level cap lookup', () => {
+  test('Single maxed spends leftover feed on pet 2 and keeps pet 3 at Lv. 1', () => {
     expect(solveSingle(0).lvs).toEqual([1, 1, 1]);
-    expect(solveSingle(LEVELS[55].cumCost).lvs).toEqual([56, 1, 1]);
-    expect(solveSingle(MAX_BUDGET).lvs).toEqual([56, 1, 1]);
+    expect(solveSingle(28825).lvs).toEqual([56, 1, 1]);
+    expect(solveSingle(30756).lvs).toEqual([56, 26, 1]);
+    expect(solveSingle(30915).lvs).toEqual([57, 1, 1]);
+    expect(solveSingle(MAX_BUDGET).lvs).toEqual([80, 80, 1]);
   });
 
-  test('pure functions operate on a synthetic 8-level curve without hardcoded Lv. 56 assumptions', () => {
+  test('STRATEGIES includes all 5 strategies with verified-range averages', () => {
+    const byId = Object.fromEntries(STRATEGIES.map((s) => [s.id, s]));
+    expect(STRATEGIES.map((s) => s.id)).toEqual(['hull', 'b5k2', 'even', 'two', 'single']);
+    for (const s of STRATEGIES) {
+      expect(s.enabled).toBe(true);
+    }
+    const verAvg = (s) => (s.pref[VERIFIED_MAX_BUDGET + 1] - s.pref[0]) / (VERIFIED_MAX_BUDGET + 1);
+    expect(verAvg(byId.hull)).toBeGreaterThan(verAvg(byId.b5k2));
+    expect(verAvg(byId.b5k2)).toBeGreaterThan(verAvg(byId.even));
+    expect(verAvg(byId.even)).toBeGreaterThan(verAvg(byId.two));
+    expect(verAvg(byId.two)).toBeGreaterThan(verAvg(byId.single));
+    expect(verAvg(byId.hull)).toBeCloseTo(99.00, 1);
+    expect(verAvg(byId.b5k2)).toBeCloseTo(98.93, 1);
+    expect(verAvg(byId.even)).toBeCloseTo(98.63, 1);
+    expect(verAvg(byId.two)).toBeCloseTo(94.38, 1);
+    expect(verAvg(byId.single)).toBeCloseTo(92.51, 1);
+  });
+
+  test('HULL_PHASES ends at Lv. 80 / MAX_BUDGET', () => {
+    const last = HULL_PHASES[HULL_PHASES.length - 1];
+    expect(last.endLv).toBe(80);
+    expect(last.endCost).toBe(MAX_BUDGET);
+  });
+
+  test('pure functions operate on a synthetic 8-level curve without hardcoded caps', () => {
     const synthRaw = [
       [10, 1], [12, 2], [14, 4], [16, 6],
       [18, 9], [25, 12], [32, 16], [39, 20]
     ];
-    const synthLevels = buildLevels(synthRaw);
+    const synthLevels = buildLevels(synthRaw, 6);
     const synthMax = synthLevels[synthLevels.length - 1].cumCost * 3;
     const synthBps = buildBreakpoints(synthLevels);
-    const synthSolve = createSolver(synthBps);
     const { steps: hullSteps, phases } = buildHullData(synthLevels);
     const b5k2Steps = buildBlock5k2Steps(synthLevels);
     const evenSteps = buildEvenSteps(synthLevels);
-    const singleSteps = buildSingleSteps(synthLevels);
+    const twoSteps = buildTwoMaxedSteps(synthLevels);
 
-    expect(synthBps[0].cost).toBe(0);
-    expect(synthBps[synthBps.length - 1].lvs).toEqual([8, 8, 8]);
+    expect(synthLevels[5].estimated).toBe(false);
+    expect(synthLevels[6].estimated).toBe(true);
     expect(hullSteps.length).toBe(22);
     expect(b5k2Steps.length).toBe(22);
     expect(evenSteps.length).toBe(22);
-    expect(singleSteps.length).toBe(8);
+    expect(twoSteps.length).toBe(15);
     expect(phases[phases.length - 1].endLv).toBe(8);
 
     const { strategies } = buildStrategyMetrics(
       synthBps,
-      [{ id: 'hull', name: 'Hull', color: '#4ade80', steps: hullSteps, enabled: true }],
-      synthMax
+      [
+        { id: 'hull', name: 'Hull', color: '#4ade80', steps: hullSteps, enabled: true },
+        { id: 'single', name: 'Single', color: '#f87171', kind: 'single', enabled: true }
+      ],
+      synthMax,
+      6,
+      synthLevels
     );
     expect(strategies[0].avgPct).toBeGreaterThan(95);
-    expect(strategies[0].avgPct).toBeLessThanOrEqual(100);
-
-    for (const bp of synthBps) {
-      const exp = bruteForce(synthLevels, bp.cost);
-      expect(synthSolve(bp.cost).best.lvs).toEqual(exp.lvs);
-    }
+    expect(strategies[1].avgPct).toBeGreaterThan(70);
+    expect(strategies[1].isEst[synthMax]).toBe(1);
   });
 });

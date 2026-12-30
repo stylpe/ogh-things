@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { MAX_BUDGET } from '../public/js/data.js';
-import { OPT_ATK, STRATEGIES, fmt, lookupStep, solve } from '../public/js/solver.js';
+import { MAX_BUDGET, VERIFIED_MAX_BUDGET, VERIFIED_MAX_LV } from '../public/js/data.js';
+import { OPT_ATK, OPT_IS_EST, STRATEGIES, fmt, solve } from '../public/js/solver.js';
 import { computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
 
 function makeMockEl(id, extra = {}) {
@@ -41,6 +41,7 @@ function makeMockEl(id, extra = {}) {
 
 function makeMockCanvas() {
   const badCoords = [];
+  const dashCalls = [];
   let calls = 0;
   const check = (name, ...vals) => {
     for (const v of vals) {
@@ -60,7 +61,7 @@ function makeMockCanvas() {
     strokeRect: (x, y, w, h) => { calls++; check('strokeRect', x, y, w, h); },
     arc: (x, y, r, s, e) => { calls++; check('arc', x, y, r, s, e); },
     fillText: (_t, x, y) => { calls++; check('fillText', x, y); },
-    setLineDash: () => {},
+    setLineDash: (pattern) => { dashCalls.push(pattern); },
     save: () => {},
     restore: () => {},
     clip: () => {}
@@ -68,7 +69,7 @@ function makeMockCanvas() {
   const canvas = makeMockEl('strat-chart', {
     getContext: (type) => (type === '2d' ? ctx : null)
   });
-  return { canvas, badCoords, getCalls: () => calls };
+  return { canvas, badCoords, dashCalls, getCalls: () => calls };
 }
 
 describe('chart helpers', () => {
@@ -92,12 +93,13 @@ describe('chart helpers', () => {
 });
 
 describe('createChart rendering and interaction', () => {
-  test('draws without NaN/Infinity across all mode, zoom, and series combinations', () => {
-    const { canvas, badCoords, getCalls } = makeMockCanvas();
+  test('draws without NaN/Infinity and uses dotted lines for extrapolated segments', () => {
+    const { canvas, badCoords, dashCalls, getCalls } = makeMockCanvas();
     const wrap = makeMockEl('chart-wrap');
-    const fakeDoc = { createElement: (tag) => makeMockEl(tag) };
+    const fakeDoc = { createElement: (tag) => makeMockEl(tag), createTextNode: (t) => t };
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
+    const btnFullRange = makeMockEl('btn-full-range');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
 
     const chart = createChart({
@@ -108,29 +110,32 @@ describe('createChart rendering and interaction', () => {
       btnSmooth: makeMockEl('btn-smooth'),
       btnExact: makeMockEl('btn-exact'),
       btnLog: makeMockEl('btn-log'),
+      btnFullRange,
       btnResetZoom: makeMockEl('btn-reset-zoom'),
       strategies,
       optAtk: OPT_ATK,
+      optIsEst: OPT_IS_EST,
       maxBudget: MAX_BUDGET,
+      verifiedMaxBudget: VERIFIED_MAX_BUDGET,
+      verifiedMaxLv: VERIFIED_MAX_LV,
       solve,
-      lookupStep,
       fmt,
       win: { devicePixelRatio: 2, addEventListener: () => {} },
       ResizeObserverCtor: undefined
     });
 
-    expect(legend.children.length).toBe(4);
+    expect(legend.children.length).toBe(5);
     chart.setBudget(30756);
 
     const combos = [
-      { smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, single: false, none: false },
-      { smooth: false, logX: false, xMin: 0, xMax: MAX_BUDGET, single: false, none: false },
-      { smooth: true, logX: true, xMin: 0, xMax: MAX_BUDGET, single: false, none: false },
-      { smooth: false, logX: true, xMin: 0, xMax: MAX_BUDGET, single: false, none: false },
-      { smooth: false, logX: false, xMin: 1000, xMax: 15000, single: false, none: false },
-      { smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, single: true, none: false },
-      { smooth: false, logX: true, xMin: 0, xMax: MAX_BUDGET, single: true, none: false },
-      { smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, single: false, none: true }
+      { smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { smooth: true, logX: true, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { smooth: false, logX: true, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
+      { smooth: false, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
+      { smooth: false, logX: true, xMin: 1000, xMax: 150000, none: false },
+      { smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: true }
     ];
 
     for (const c of combos) {
@@ -139,22 +144,27 @@ describe('createChart rendering and interaction', () => {
       chart.state.xMin = c.xMin;
       chart.state.xMax = c.xMax;
       chart.state.hoverBudget = Math.floor((c.xMin + c.xMax) / 2);
-      for (const s of strategies) {
-        if (c.none) s.enabled = false;
-        else if (s.id === 'single') s.enabled = c.single;
-        else s.enabled = true;
-      }
+      for (const s of strategies) s.enabled = !c.none;
       chart.updateTooltip(chart.state.hoverBudget);
       chart.draw();
     }
 
     expect(getCalls()).toBeGreaterThan(1000);
     expect(badCoords).toEqual([]);
+    expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
     expect(tooltip.innerHTML).toContain('No strategies visible.');
 
     // Legend toggle re-enables strategy and updates tooltip
     legend.children[0].dispatch('click');
     expect(strategies[0].enabled).toBe(true);
     expect(tooltip.innerHTML).toContain('No-respec (Hull)');
+
+    // Range toggle switches between verified cap and full Lv. 80 range
+    btnFullRange.dispatch('click');
+    expect(chart.state.fullRange).toBe(true);
+    expect(chart.state.xMax).toBe(MAX_BUDGET);
+    btnFullRange.dispatch('click');
+    expect(chart.state.fullRange).toBe(false);
+    expect(chart.state.xMax).toBe(VERIFIED_MAX_BUDGET);
   });
 });

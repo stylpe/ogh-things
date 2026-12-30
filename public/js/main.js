@@ -1,15 +1,17 @@
-import { LEVELS, MAX_BUDGET } from './data.js';
+import { LEVELS, MAX_BUDGET, VERIFIED_MAX_BUDGET, VERIFIED_MAX_LV } from './data.js';
 import {
   BREAKPOINTS,
   HULL_PHASES,
   HULL_STEPS,
   BLOCK5K2_STEPS,
   OPT_ATK,
+  OPT_IS_EST,
   STRATEGIES,
   fmt,
   lookupStep,
   solve,
   solveEven,
+  solveTwo,
   solveSingle
 } from './solver.js';
 import { createChart } from './chart.js';
@@ -21,17 +23,22 @@ export function readPetLevel(rawValue, maxLevel = LEVELS.length) {
   return v;
 }
 
+const estTag = (isEst) => (isEst ? '<span class="est-tag">est.</span>' : '');
+
 export function initApp(doc = document, storage = localStorage, win = window) {
   const hullBody = doc.getElementById('hull-body');
   doc.getElementById('hull-summary').textContent =
     `0-Respec Upgrade Path (Concave Hull, ${HULL_PHASES.length} phases)`;
-  hullBody.innerHTML = HULL_PHASES.map((p) => `<tr>
-    <td class="mono">Lv. ${p.startLv} → ${p.endLv}</td>
-    <td class="muted">${p.mode}</td>
-    <td class="mono">${p.endLv} / ${p.endLv} / ${p.endLv}</td>
-    <td class="mono">${fmt(p.endCost)}</td>
-    <td class="mono">${fmt(p.endAtk)}</td>
-  </tr>`).join('');
+  hullBody.innerHTML = HULL_PHASES.map((p) => {
+    const est = p.endLv > VERIFIED_MAX_LV;
+    return `<tr>
+      <td class="mono">Lv. ${p.startLv} → ${p.endLv}${estTag(est)}</td>
+      <td class="muted">${p.mode}</td>
+      <td class="mono">${p.endLv} / ${p.endLv} / ${p.endLv}</td>
+      <td class="mono">${fmt(p.endCost)}</td>
+      <td class="mono">${fmt(p.endAtk)}</td>
+    </tr>`;
+  }).join('');
 
   let activeHullIdx = -1;
   function syncActiveHullPhase(budget) {
@@ -57,12 +64,15 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     btnSmooth: doc.getElementById('btn-smooth'),
     btnExact: doc.getElementById('btn-exact'),
     btnLog: doc.getElementById('btn-log'),
+    btnFullRange: doc.getElementById('btn-full-range'),
     btnResetZoom: doc.getElementById('btn-reset-zoom'),
     strategies: STRATEGIES.map((s) => ({ ...s })),
     optAtk: OPT_ATK,
+    optIsEst: OPT_IS_EST,
     maxBudget: MAX_BUDGET,
+    verifiedMaxBudget: VERIFIED_MAX_BUDGET,
+    verifiedMaxLv: VERIFIED_MAX_LV,
     solve,
-    lookupStep,
     fmt,
     win
   });
@@ -94,7 +104,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
   const bpBody = doc.getElementById('bp-body');
   const bpJump = doc.getElementById('bp-jump');
   doc.getElementById('bp-summary').textContent =
-    `All Breakpoints (${fmt(BREAKPOINTS.length)}, Lv. 1–${LEVELS.length})`;
+    `All Breakpoints (${fmt(BREAKPOINTS.length)}, Lv. 1–${VERIFIED_MAX_LV} verified, ${VERIFIED_MAX_LV + 1}–${LEVELS.length} est.)`;
   const unevenCount = BREAKPOINTS.filter((bp) => bp.spread > 1).length;
   doc.getElementById('bp-legend').innerHTML =
     `Pet feed order · <span class="legend-swatch"></span>Non-even split (${fmt(unevenCount)} / ${fmt(BREAKPOINTS.length)})`;
@@ -119,9 +129,10 @@ export function initApp(doc = document, storage = localStorage, win = window) {
       const prev = BREAKPOINTS[i - 1];
       const dFeed = i === 0 ? '—' : `+${fmt(bp.cost - prev.cost)}`;
       const dAtk = i === 0 ? '—' : `+${fmt(bp.atk - prev.atk)}`;
+      const est = bp.lvs[0] > VERIFIED_MAX_LV;
       return `<tr${bp.spread > 1 ? ' class="uneven-bp"' : ''}>
         <td class="mono">${fmt(bp.cost)}</td>
-        <td class="mono">${bp.lvs.join(' / ')}</td>
+        <td class="mono">${bp.lvs.join(' / ')}${estTag(est)}</td>
         <td class="mono">${fmt(bp.atk)}</td>
         <td class="mono">${fmt(bp.atk * 5)}</td>
         <td class="mono muted">${dFeed}</td>
@@ -163,6 +174,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     const hull = lookupStep(HULL_STEPS, budget);
     const block5k2 = lookupStep(BLOCK5K2_STEPS, budget);
     const even = solveEven(budget);
+    const two = solveTwo(budget);
     const single = solveSingle(budget);
 
     doc.getElementById('opt-levels').textContent = best.lvs.join(' / ');
@@ -174,21 +186,14 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     if (next) {
       const need = next.cost - budget;
       const gain = next.atk - best.atk;
+      const nextEst = next.lvs[0] > VERIFIED_MAX_LV;
       nextBox.innerHTML =
         `Next breakpoint in <strong class="mono accent">+${fmt(need)}</strong> feed ` +
-        `(${fmt(next.cost)} total) → <strong class="mono">${next.lvs.join(' / ')}</strong> ` +
+        `(${fmt(next.cost)} total) → <strong class="mono">${next.lvs.join(' / ')}</strong>${estTag(nextEst)} ` +
         `for <strong class="mono good">+${fmt(gain)} ATK</strong> (+${fmt(gain * 5)} HP).`;
       nextBox.hidden = false;
     } else {
       nextBox.hidden = true;
-    }
-
-    const capBox = doc.getElementById('cap-box');
-    if (budget > MAX_BUDGET) {
-      capBox.textContent = `Budget exceeds verified Lv. ${LEVELS.length} cap (${fmt(MAX_BUDGET)} feed for ${LEVELS.length} / ${LEVELS.length} / ${LEVELS.length}). Append Lv. ${LEVELS.length + 1}+ to RAW in public/js/data.js to extend.`;
-      capBox.hidden = false;
-    } else {
-      capBox.hidden = true;
     }
 
     const rows = [
@@ -196,16 +201,42 @@ export function initApp(doc = document, storage = localStorage, win = window) {
       ['No-respec (Hull)', hull],
       ['No-respec (5k+2)', block5k2],
       ['Even split', even],
+      ['Two maxed', two],
       ['Single maxed', single]
     ];
+
+    const anyEst =
+      best.lvs[0] > VERIFIED_MAX_LV ||
+      (next !== null && next.lvs[0] > VERIFIED_MAX_LV) ||
+      rows.some(([, r]) => r.lvs[0] > VERIFIED_MAX_LV) ||
+      petLvs.some((lv) => lv > VERIFIED_MAX_LV);
+
+    const estBox = doc.getElementById('est-box');
+    if (anyEst) {
+      estBox.textContent =
+        `Estimated data in use: Lv. ${VERIFIED_MAX_LV + 1}–${LEVELS.length} are extrapolated from the verified Lv. 1–${VERIFIED_MAX_LV} curve (exact cost slope; ATK jump efficiency decayed from Lv. 16–56). Treat values tagged "est." and dotted plot segments as approximations until verified in-game.`;
+      estBox.hidden = false;
+    } else {
+      estBox.hidden = true;
+    }
+
+    const capBox = doc.getElementById('cap-box');
+    if (budget > MAX_BUDGET) {
+      capBox.textContent = `Budget exceeds extrapolated Lv. ${LEVELS.length} cap (${fmt(MAX_BUDGET)} feed for ${LEVELS.length} / ${LEVELS.length} / ${LEVELS.length}).`;
+      capBox.hidden = false;
+    } else {
+      capBox.hidden = true;
+    }
+
     doc.getElementById('cmp-body').innerHTML = rows.map(([name, r]) => {
       const diff = r.atk - best.atk;
       const pct = best.atk ? ((diff / best.atk) * 100).toFixed(1) : '0.0';
       const diffCell = diff === 0
         ? '<span class="good">Best</span>'
         : `<span class="muted">${fmt(diff)} (${pct}%)</span>`;
+      const est = r.lvs[0] > VERIFIED_MAX_LV;
       return `<tr>
-        <td>${name}</td>
+        <td>${name}${estTag(est)}</td>
         <td class="mono">${r.lvs.join(' / ')}</td>
         <td class="mono">${fmt(r.atk)}</td>
         <td class="mono">${fmt(r.atk * 5)}</td>
@@ -216,10 +247,12 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     chart.draw();
   }
 
+  doc.getElementById('ref-summary').textContent =
+    `Full Stat & Cost Table (Lv. 1–${VERIFIED_MAX_LV} verified, ${VERIFIED_MAX_LV + 1}–${LEVELS.length} est.)`;
   doc.getElementById('ref-body').innerHTML = LEVELS.map((r, i) => {
     const eff = i === 0 ? '—' : ((r.atk - LEVELS[i - 1].atk) / LEVELS[i - 1].nextCost).toFixed(3);
     return `<tr>
-      <td class="mono">${r.lv}</td>
+      <td class="mono">${r.lv}${estTag(r.estimated)}</td>
       <td class="mono">${fmt(r.atk)}</td>
       <td class="mono">${fmt(r.hp)}</td>
       <td class="mono">${fmt(r.nextCost)}</td>

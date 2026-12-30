@@ -1,8 +1,8 @@
-import { LEVELS, MAX_BUDGET } from './data.js';
+import { LEVELS, MAX_BUDGET, VERIFIED_MAX_LV } from './data.js';
 
 export const fmt = (n) => n.toLocaleString('en-US');
 
-// Exhaustive sweep over unordered triples (i >= j >= k) once at startup (~31k iterations, <1ms)
+// Exhaustive sweep over unordered triples (i >= j >= k) once at startup (~88k iterations at Lv. 80)
 // avoids greedy heuristics trapped by the 5-level sawtooth efficiency curve and gives both
 // solve() and the Breakpoints panel a single Pareto-optimal source of truth.
 export function buildBreakpoints(levels = LEVELS) {
@@ -171,47 +171,118 @@ export function buildEvenSteps(levels = LEVELS) {
   return steps;
 }
 
-export function buildSingleSteps(levels = LEVELS) {
-  const steps = [];
-  for (let i = 0; i < levels.length; i++) steps.push(makeStep(levels, [i, 0, 0]));
+export function buildTwoMaxedSteps(levels = LEVELS) {
+  const n = levels.length;
+  const cur = [0, 0, 0];
+  const steps = [makeStep(levels, cur)];
+  while (cur[0] < n - 1 || cur[1] < n - 1) {
+    if (cur[1] < cur[0]) cur[1]++;
+    else cur[0]++;
+    steps.push(makeStep(levels, cur));
+  }
   return steps;
 }
 
-// Precompute exact per-budget optimum and prefix sums once (~2ms) so both legend averages
-// and pixel-window smoothing run in O(1) per sample.
-export function buildStrategyMetrics(breakpoints, strategies, maxBudget) {
+// Max pet 1 first, then spend leftover feed on pet 2 (pet 3 stays Lv. 1).
+export function solveSingleFor(levels, budget) {
+  let lo = 0;
+  let hi = levels.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (levels[mid].cumCost <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  const p1 = lo;
+  const rem = budget - levels[p1].cumCost;
+  lo = 0;
+  hi = p1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (levels[mid].cumCost <= rem) lo = mid;
+    else hi = mid - 1;
+  }
+  const p2 = lo;
+  return {
+    atk: levels[p1].atk + levels[p2].atk + levels[0].atk,
+    cost: levels[p1].cumCost + levels[p2].cumCost,
+    lvs: [p1 + 1, p2 + 1, 1]
+  };
+}
+
+// Precompute exact per-budget optimum, prefix sums, and verified/estimated masks once
+// so legend averages, smoothing, and dotted extrapolated segments run in O(1) per sample.
+export function buildStrategyMetrics(
+  breakpoints,
+  strategies,
+  maxBudget,
+  verifiedMaxLv = VERIFIED_MAX_LV,
+  levels = LEVELS
+) {
   const optAtk = new Int32Array(maxBudget + 1);
+  const optIsEst = new Uint8Array(maxBudget + 1);
   let bpCursor = 0;
   for (let b = 0; b <= maxBudget; b++) {
     while (bpCursor + 1 < breakpoints.length && breakpoints[bpCursor + 1].cost <= b) bpCursor++;
     optAtk[b] = breakpoints[bpCursor].atk;
+    optIsEst[b] = breakpoints[bpCursor].lvs[0] > verifiedMaxLv ? 1 : 0;
   }
 
   const bpCostSet = new Set(breakpoints.map((bp) => bp.cost));
   const enriched = strategies.map((s) => {
     const pref = new Float64Array(maxBudget + 2);
-    let si = 0;
-    for (let b = 0; b <= maxBudget; b++) {
-      while (si + 1 < s.steps.length && s.steps[si + 1].cost <= b) si++;
-      pref[b + 1] = pref[b] + (s.steps[si].atk / optAtk[b]) * 100;
-    }
-    const avgPct = pref[maxBudget + 1] / (maxBudget + 1);
-
+    const isEst = new Uint8Array(maxBudget + 1);
     const costSet = new Set(bpCostSet);
-    for (const st of s.steps) costSet.add(st.cost);
+    let evalAt;
+
+    if (s.kind === 'single') {
+      evalAt = (b) => solveSingleFor(levels, b);
+      let p1 = 0;
+      let p2 = 0;
+      for (let b = 0; b <= maxBudget; b++) {
+        if (p1 + 1 < levels.length && b >= levels[p1 + 1].cumCost) {
+          p1++;
+          p2 = 0;
+          costSet.add(b);
+        }
+        while (p2 + 1 <= p1 && b - levels[p1].cumCost >= levels[p2 + 1].cumCost) {
+          p2++;
+          costSet.add(b);
+        }
+        const atk = levels[p1].atk + levels[p2].atk + levels[0].atk;
+        pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
+        isEst[b] = optIsEst[b] || (p1 + 1 > verifiedMaxLv ? 1 : 0);
+      }
+    } else {
+      evalAt = (b) => lookupStep(s.steps, b);
+      for (const st of s.steps) costSet.add(st.cost);
+      let si = 0;
+      for (let b = 0; b <= maxBudget; b++) {
+        while (si + 1 < s.steps.length && s.steps[si + 1].cost <= b) si++;
+        const st = s.steps[si];
+        pref[b + 1] = pref[b] + (st.atk / optAtk[b]) * 100;
+        isEst[b] = optIsEst[b] || (st.lvs[0] > verifiedMaxLv ? 1 : 0);
+      }
+    }
+
+    const avgPct = pref[maxBudget + 1] / (maxBudget + 1);
     const critCosts = [...costSet].sort((a, b) => a - b);
     const exactPts = critCosts.map((cost) => {
-      const pctAfter = (lookupStep(s.steps, cost).atk / optAtk[cost]) * 100;
-      const pctBefore = cost === 0
-        ? pctAfter
-        : (lookupStep(s.steps, cost - 1).atk / optAtk[cost - 1]) * 100;
-      return { cost, pctBefore, pctAfter };
+      const rAfter = evalAt(cost);
+      const pctAfter = (rAfter.atk / optAtk[cost]) * 100;
+      const isEstAfter = isEst[cost] === 1;
+      if (cost === 0) {
+        return { cost, pctBefore: pctAfter, pctAfter, isEstBefore: isEstAfter, isEstAfter };
+      }
+      const rBefore = evalAt(cost - 1);
+      const pctBefore = (rBefore.atk / optAtk[cost - 1]) * 100;
+      const isEstBefore = isEst[cost - 1] === 1;
+      return { cost, pctBefore, pctAfter, isEstBefore, isEstAfter };
     });
 
-    return { ...s, pref, avgPct, exactPts };
+    return { ...s, evalAt, pref, avgPct, isEst, exactPts };
   });
 
-  return { optAtk, strategies: enriched };
+  return { optAtk, optIsEst, strategies: enriched };
 }
 
 export const BREAKPOINTS = buildBreakpoints(LEVELS);
@@ -220,20 +291,22 @@ export const solve = createSolver(BREAKPOINTS);
 export const { steps: HULL_STEPS, phases: HULL_PHASES } = buildHullData(LEVELS);
 export const BLOCK5K2_STEPS = buildBlock5k2Steps(LEVELS);
 export const EVEN_STEPS = buildEvenSteps(LEVELS);
-export const SINGLE_STEPS = buildSingleSteps(LEVELS);
+export const TWO_STEPS = buildTwoMaxedSteps(LEVELS);
 
 export const solveEven = (budget) => lookupStep(EVEN_STEPS, budget);
-export const solveSingle = (budget) => lookupStep(SINGLE_STEPS, budget);
+export const solveTwo = (budget) => lookupStep(TWO_STEPS, budget);
+export const solveSingle = (budget) => solveSingleFor(LEVELS, budget);
 
 const baseStrategies = [
   { id: 'hull', name: 'No-respec (Hull)', color: '#4ade80', steps: HULL_STEPS, enabled: true },
   { id: 'b5k2', name: 'No-respec (5k+2)', color: '#6ea8fe', steps: BLOCK5K2_STEPS, enabled: true },
   { id: 'even', name: 'Even split', color: '#fbbf24', steps: EVEN_STEPS, enabled: true },
-  { id: 'single', name: 'Single maxed', color: '#f87171', steps: SINGLE_STEPS, enabled: false }
+  { id: 'two', name: 'Two maxed', color: '#c084fc', steps: TWO_STEPS, enabled: true },
+  { id: 'single', name: 'Single maxed', color: '#f87171', kind: 'single', enabled: true }
 ];
 
-export const { optAtk: OPT_ATK, strategies: STRATEGIES } = buildStrategyMetrics(
-  BREAKPOINTS,
-  baseStrategies,
-  MAX_BUDGET
-);
+export const {
+  optAtk: OPT_ATK,
+  optIsEst: OPT_IS_EST,
+  strategies: STRATEGIES
+} = buildStrategyMetrics(BREAKPOINTS, baseStrategies, MAX_BUDGET, VERIFIED_MAX_LV, LEVELS);

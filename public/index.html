@@ -39,9 +39,9 @@
           <img class="px-icon" src="./assets/pet-slots.png" width="16" height="16" alt="" aria-hidden="true">
           <span>Pet Levels</span>
         </label>
-        <input id="pet1" class="lv-in" type="number" min="1" max="56" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
-        <input id="pet2" class="lv-in" type="number" min="1" max="56" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
-        <input id="pet3" class="lv-in" type="number" min="1" max="56" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
+        <input id="pet1" class="lv-in" type="number" min="1" max="80" step="1" value="46" inputmode="numeric" aria-label="Pet 1 level">
+        <input id="pet2" class="lv-in" type="number" min="1" max="80" step="1" value="42" inputmode="numeric" aria-label="Pet 2 level">
+        <input id="pet3" class="lv-in" type="number" min="1" max="80" step="1" value="39" inputmode="numeric" aria-label="Pet 3 level">
       </div>
       <span class="total-pill"><span class="muted">=</span> <span class="accent" id="total-feed">—</span> <span class="muted">total</span></span>
     </div>
@@ -66,6 +66,7 @@
     </div>
 
     <div id="next-box" class="note"></div>
+    <div id="est-box" class="note warn-box" hidden></div>
     <div id="cap-box" class="note warn-box" hidden></div>
   </section>
 
@@ -92,6 +93,7 @@
         <button type="button" id="btn-smooth" class="active">Smooth</button>
         <button type="button" id="btn-exact">Exact</button>
         <button type="button" id="btn-log">Log X</button>
+        <button type="button" id="btn-full-range">Lv. 80 (est.)</button>
         <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
       </div>
     </div>
@@ -100,7 +102,7 @@
       <canvas id="strat-chart"></canvas>
       <div class="chart-tooltip" id="chart-tooltip" hidden></div>
     </div>
-    <div class="chart-foot">Drag horizontally to zoom · Double-click to reset · Hover always shows exact values.</div>
+    <div class="chart-foot"><span class="dash-sample" aria-hidden="true"></span>Dotted = uses extrapolated Lv. 57–80 · Drag horizontally to zoom · Double-click to reset · Hover shows exact values.</div>
   </section>
 
   <section class="card">
@@ -152,7 +154,7 @@
 
   <section class="card">
     <details>
-      <summary>Full Stat &amp; Cost Table (Lv. 1–56)</summary>
+      <summary id="ref-summary">Full Stat &amp; Cost Table</summary>
       <table>
         <thead>
           <tr>

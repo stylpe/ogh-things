@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
-import { LEVELS } from '../public/js/data.js';
-import { solve } from '../public/js/solver.js';
+import { LEVELS, VERIFIED_LEVELS, VERIFIED_MAX_LV } from '../public/js/data.js';
+import { BREAKPOINTS, solve } from '../public/js/solver.js';
 import { initApp, readPetLevel } from '../public/js/main.js';
 
 const htmlPath = new URL('../public/index.html', import.meta.url);
@@ -90,7 +90,8 @@ function boot(initialStorage = {}) {
       if (!elements.has(id)) throw new Error(`Unknown element id: ${id}`);
       return elements.get(id);
     },
-    createElement: (tag) => makeEl(tag)
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => t
   };
   const fakeStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -146,20 +147,46 @@ describe('public/index.html integrity', () => {
 });
 
 describe('app integration', () => {
-  test('readPetLevel clamps invalid, low, and high values', () => {
+  test('readPetLevel clamps invalid, low, and high values up to Lv. 80', () => {
     expect(readPetLevel('')).toBe(1);
     expect(readPetLevel('0')).toBe(1);
     expect(readPetLevel('-5')).toBe(1);
-    expect(readPetLevel('99')).toBe(56);
-    expect(readPetLevel('42.9')).toBe(42);
+    expect(readPetLevel('99')).toBe(80);
+    expect(readPetLevel('72.9')).toBe(72);
   });
 
-  test('fresh load uses 51 + 46/42/39 defaults (= 30,756)', () => {
+  test('fresh load uses 51 + 46/42/39 defaults (= 30,756) with 6 strategy rows and est-box hidden', () => {
     const { elements } = boot();
     expect(elements.get('total-feed').textContent).toBe('30,756');
     expect(elements.get('opt-levels').textContent).toBe('46 / 42 / 39');
     expect(elements.get('opt-cost').textContent).toBe('30,705 / 51');
-    expect(elements.get('cmp-body').children.length).toBe(5);
+    expect(elements.get('est-box').hidden).toBe(true);
+    const cmpBody = elements.get('cmp-body');
+    expect(cmpBody.children.length).toBe(6);
+    expect(cmpBody.innerHTML).toContain('Two maxed');
+    expect(cmpBody.innerHTML).toContain('48 / 47 / 1');
+    expect(cmpBody.innerHTML).toContain('56 / 26 / 1');
+  });
+
+  test('est-box stays hidden at 10,000 and appears when Single maxed or Optimal uses Lv. 57+', () => {
+    const { elements, render } = boot();
+    elements.get('pet1').value = '1';
+    elements.get('pet2').value = '1';
+    elements.get('pet3').value = '1';
+
+    elements.get('feed').value = '10000';
+    render();
+    expect(elements.get('est-box').hidden).toBe(true);
+
+    elements.get('feed').value = '31000';
+    render();
+    expect(elements.get('est-box').hidden).toBe(false);
+    expect(elements.get('cmp-body').innerHTML).toContain('57 / 9 / 1');
+
+    elements.get('feed').value = '100000';
+    render();
+    expect(elements.get('est-box').hidden).toBe(false);
+    expect(elements.get('est-box').textContent).toContain('Lv. 57–80');
   });
 
   test('editing pet levels updates total feed, optimal split, and localStorage', () => {
@@ -193,37 +220,41 @@ describe('app integration', () => {
     expect(elements.get('total-feed').textContent).toBe('9,135');
   });
 
-  test('blank/0/99 inputs clamp on render and normalize on change', () => {
+  test('blank/0/99 inputs clamp on render to Lv. 1..80 and normalize on change', () => {
     const { elements, render } = boot();
     elements.get('feed').value = '';
     elements.get('pet1').value = '';
     elements.get('pet2').value = '0';
     elements.get('pet3').value = '99';
     render();
-    expect(elements.get('total-feed').textContent).toBe(LEVELS[55].cumCost.toLocaleString('en-US'));
+    expect(elements.get('total-feed').textContent).toBe(LEVELS[79].cumCost.toLocaleString('en-US'));
+    expect(elements.get('total-feed').textContent).not.toBe(VERIFIED_LEVELS[55].cumCost.toLocaleString('en-US'));
 
     elements.get('pet1').dispatch('change');
     elements.get('pet2').dispatch('change');
     elements.get('pet3').dispatch('change');
     expect(elements.get('pet1').value).toBe('1');
     expect(elements.get('pet2').value).toBe('1');
-    expect(elements.get('pet3').value).toBe('56');
+    expect(elements.get('pet3').value).toBe('80');
   });
 
-  test('breakpoints table renders lazily with 613 uneven / 106 even and preserves uneven-bp', () => {
+  test('breakpoints table renders lazily with est. badges and preserves uneven-bp', () => {
     const { elements, render } = boot();
     const bpDetails = elements.get('bp-details');
     const bpBody = elements.get('bp-body');
 
     expect(bpBody.children.length).toBe(0);
-    expect(elements.get('bp-legend').innerHTML).toContain('613 / 719');
+    const total = BREAKPOINTS.length;
+    const unevenCount = BREAKPOINTS.filter((bp) => bp.spread > 1).length;
+    expect(elements.get('bp-legend').innerHTML).toContain(`${unevenCount.toLocaleString('en-US')} / ${total.toLocaleString('en-US')}`);
 
     bpDetails.open = true;
     bpDetails.dispatch('toggle');
-    expect(bpBody.children.length).toBe(719);
+    expect(bpBody.children.length).toBe(total);
+    expect(bpBody.innerHTML).toContain('est-tag');
 
-    const unevenRows = bpBody.children.filter((r) => r.classList.contains('uneven-bp')).length;
-    expect(unevenRows).toBe(613);
+    const estRows = BREAKPOINTS.filter((bp) => bp.lvs[0] > VERIFIED_MAX_LV).length;
+    expect(estRows).toBeGreaterThan(0);
 
     const idx30756 = solve(30756).idx;
     const idx9045 = solve(9045).idx;

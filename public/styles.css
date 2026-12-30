@@ -316,3 +316,21 @@ label.icon-label {
 .site-footer a:hover {
   text-decoration: underline;
 }
+.est-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--warn);
+  background: rgba(251, 191, 36, 0.14);
+  vertical-align: 1px;
+}
+.dash-sample {
+  display: inline-block;
+  width: 18px;
+  border-top: 2px dotted var(--muted);
+  vertical-align: 3px;
+  margin-right: 5px;
+}

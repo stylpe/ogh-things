@@ -11,8 +11,8 @@ export function fmtFeedShort(n) {
 
 export function computeNiceTicks(xMin, xMax, logX, maxBudget) {
   if (logX) {
-    const cands = [0, 100, 300, 1000, 3000, 10000, 30000, 80000, maxBudget];
-    return cands.filter((c) => c >= xMin && c <= xMax);
+    const cands = [0, 100, 300, 1000, 3000, 10000, 30000, 80000, 150000, 300000, maxBudget];
+    return cands.filter((c, i) => c >= xMin && c <= xMax && cands.indexOf(c) === i);
   }
   const span = Math.max(1, xMax - xMin);
   const rough = span / 6;
@@ -28,6 +28,25 @@ export function computeNiceTicks(xMin, xMax, logX, maxBudget) {
   return ticks;
 }
 
+function strokeSegmented(ctx, pts, yToPx) {
+  if (pts.length === 0) return;
+  let segStart = 0;
+  while (segStart < pts.length - 1) {
+    const est = pts[segStart + 1][2];
+    let segEnd = segStart + 1;
+    while (segEnd + 1 < pts.length && pts[segEnd + 1][2] === est) segEnd++;
+    ctx.setLineDash(est ? [3, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(pts[segStart][0], yToPx(pts[segStart][1]));
+    for (let i = segStart + 1; i <= segEnd; i++) {
+      ctx.lineTo(pts[i][0], yToPx(pts[i][1]));
+    }
+    ctx.stroke();
+    segStart = segEnd;
+  }
+  ctx.setLineDash([]);
+}
+
 export function createChart({
   canvas,
   wrap,
@@ -36,12 +55,14 @@ export function createChart({
   btnSmooth,
   btnExact,
   btnLog,
+  btnFullRange,
   btnResetZoom,
   strategies,
   optAtk,
   maxBudget,
+  verifiedMaxBudget = maxBudget,
+  verifiedMaxLv = 56,
   solve,
-  lookupStep,
   fmt,
   win = window,
   ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined
@@ -49,13 +70,19 @@ export function createChart({
   const state = {
     smooth: true,
     logX: false,
+    fullRange: false,
     xMin: 0,
-    xMax: maxBudget,
+    xMax: verifiedMaxBudget,
     hoverBudget: null,
     dragStartX: null,
     dragCurX: null
   };
   let currentBudget = 0;
+  const legendAvgEls = new Map();
+
+  function getDefaultMax() {
+    return state.fullRange ? maxBudget : verifiedMaxBudget;
+  }
 
   function getPlotMetrics() {
     const pad = { top: 14, right: 14, bottom: 26, left: 44 };
@@ -79,6 +106,18 @@ export function createChart({
     return { pad, cssW, cssH, plotW, plotH, xToPx, pxToX };
   }
 
+  function syncLegendAverages() {
+    const x0 = Math.max(0, Math.min(maxBudget, Math.floor(state.xMin)));
+    const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
+    const count = x1 - x0 + 1;
+    for (const s of strategies) {
+      const el = legendAvgEls.get(s.id);
+      if (!el) continue;
+      const avg = (s.pref[x1 + 1] - s.pref[x0]) / count;
+      el.textContent = `· ${avg.toFixed(2)}%`;
+    }
+  }
+
   function updateTooltip(budget) {
     const b = Math.max(0, Math.min(maxBudget, Math.round(budget)));
     const { best } = solve(b);
@@ -86,17 +125,19 @@ export function createChart({
     const enabled = strategies.filter((s) => s.enabled);
 
     const rowsHtml = enabled.map((s) => {
-      const r = lookupStep(s.steps, b);
+      const r = s.evalAt(b);
       const pct = ((r.atk / best.atk) * 100).toFixed(2);
       const diff = r.atk - best.atk;
+      const est = r.lvs[0] > verifiedMaxLv ? ' <span class="warn">est.</span>' : '';
       return `<div class="tt-row">
         <span class="tt-name"><span class="legend-dot" style="background:${s.color}"></span>${s.name}</span>
-        <span class="mono">${pct}% <span class="muted">(${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span></span>
+        <span class="mono">${pct}% <span class="muted">(${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span>${est}</span>
       </div>`;
     }).join('');
 
+    const optEst = best.lvs[0] > verifiedMaxLv ? ' <span class="warn">est.</span>' : '';
     tooltip.innerHTML =
-      `<div class="tt-head mono">${fmt(b)} feed · Opt ${best.lvs.join(' / ')} (${fmt(best.atk)} ATK)</div>` +
+      `<div class="tt-head mono">${fmt(b)} feed · Opt ${best.lvs.join(' / ')} (${fmt(best.atk)} ATK)${optEst}</div>` +
       (rowsHtml || '<div class="muted">No strategies visible.</div>');
     tooltip.hidden = false;
 
@@ -107,6 +148,8 @@ export function createChart({
   }
 
   function draw() {
+    syncLegendAverages();
+    if (btnFullRange) btnFullRange.classList.toggle('active', state.fullRange);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const { pad, cssW, cssH, plotW, plotH, xToPx, pxToX } = getPlotMetrics();
@@ -128,28 +171,29 @@ export function createChart({
           const px = pad.left + i;
           const b0 = Math.max(0, Math.min(maxBudget, Math.floor(pxToX(px - 6))));
           const b1 = Math.max(b0 + 1, Math.min(maxBudget + 1, Math.ceil(pxToX(px + 6)) + 1));
+          const bMid = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
           const y = (s.pref[b1] - s.pref[b0]) / (b1 - b0);
           if (y < minY) minY = y;
-          pts.push([px, y]);
+          pts.push([px, y, s.isEst[bMid] === 1]);
         }
         seriesData.push({ s, pts });
       } else {
         const x0 = Math.max(0, Math.min(maxBudget, Math.floor(state.xMin)));
         const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
-        const startY = (lookupStep(s.steps, x0).atk / optAtk[x0]) * 100;
+        const startY = (s.evalAt(x0).atk / optAtk[x0]) * 100;
         if (startY < minY) minY = startY;
-        const pts = [[xToPx(x0), startY]];
+        const pts = [[xToPx(x0), startY, s.isEst[x0] === 1]];
         for (const pt of s.exactPts) {
           if (pt.cost <= x0) continue;
           if (pt.cost > x1) break;
           const px = xToPx(pt.cost);
           if (pt.pctBefore < minY) minY = pt.pctBefore;
           if (pt.pctAfter < minY) minY = pt.pctAfter;
-          pts.push([px, pt.pctBefore], [px, pt.pctAfter]);
+          pts.push([px, pt.pctBefore, pt.isEstBefore], [px, pt.pctAfter, pt.isEstAfter]);
         }
-        const endY = (lookupStep(s.steps, x1).atk / optAtk[x1]) * 100;
+        const endY = (s.evalAt(x1).atk / optAtk[x1]) * 100;
         if (endY < minY) minY = endY;
-        pts.push([xToPx(x1), endY]);
+        pts.push([xToPx(x1), endY, s.isEst[x1] === 1]);
         seriesData.push({ s, pts });
       }
     }
@@ -169,8 +213,7 @@ export function createChart({
       const py = yToPx(y);
       ctx.strokeStyle = y === 100 ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
       ctx.lineWidth = 1;
-      if (y === 100) ctx.setLineDash([4, 4]);
-      else ctx.setLineDash([]);
+      ctx.setLineDash(y === 100 ? [4, 4] : []);
       ctx.beginPath();
       ctx.moveTo(pad.left, py);
       ctx.lineTo(pad.left + plotW, py);
@@ -223,7 +266,7 @@ export function createChart({
       }
     }
 
-    // Strategy lines
+    // Strategy lines (solid for verified data, dotted when either strategy or optimum uses extrapolated levels)
     ctx.save();
     ctx.beginPath();
     ctx.rect(pad.left, pad.top, plotW, plotH);
@@ -233,12 +276,7 @@ export function createChart({
       ctx.strokeStyle = s.color;
       ctx.lineWidth = state.smooth ? 2 : 1.5;
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], yToPx(pts[0][1]));
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i][0], yToPx(pts[i][1]));
-      }
-      ctx.stroke();
+      strokeSegmented(ctx, pts, yToPx);
     }
     ctx.restore();
 
@@ -255,7 +293,7 @@ export function createChart({
       const b = Math.max(0, Math.min(maxBudget, Math.round(state.hoverBudget)));
       const curOpt = optAtk[b];
       for (const s of enabled) {
-        const yPct = (lookupStep(s.steps, b).atk / curOpt) * 100;
+        const yPct = (s.evalAt(b).atk / curOpt) * 100;
         const hy = yToPx(yPct);
         ctx.fillStyle = s.color;
         ctx.beginPath();
@@ -264,18 +302,27 @@ export function createChart({
       }
     }
 
-    btnResetZoom.hidden = state.xMin === 0 && state.xMax === maxBudget;
+    btnResetZoom.hidden = state.xMin === 0 && state.xMax === getDefaultMax();
   }
 
   function renderLegend() {
     legend.innerHTML = '';
+    legendAvgEls.clear();
     const doc = legend.ownerDocument || document;
     for (const s of strategies) {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = `legend-btn${s.enabled ? '' : ' off'}`;
-      btn.innerHTML = `<span class="legend-dot" style="background:${s.color}"></span>` +
-        `${s.name} <span class="muted">· ${s.avgPct.toFixed(2)}%</span>`;
+      const dot = doc.createElement('span');
+      dot.className = 'legend-dot';
+      dot.style.background = s.color;
+      const avg = doc.createElement('span');
+      avg.className = 'muted';
+      avg.textContent = `· ${s.avgPct.toFixed(2)}%`;
+      btn.appendChild(dot);
+      btn.appendChild(doc.createTextNode ? doc.createTextNode(`${s.name} `) : `${s.name} `);
+      btn.appendChild(avg);
+      legendAvgEls.set(s.id, avg);
       btn.addEventListener('click', () => {
         s.enabled = !s.enabled;
         btn.classList.toggle('off', !s.enabled);
@@ -288,12 +335,16 @@ export function createChart({
 
   function resetZoom() {
     state.xMin = 0;
-    state.xMax = maxBudget;
+    state.xMax = getDefaultMax();
     draw();
   }
 
   function setBudget(budget) {
     currentBudget = budget;
+    if (budget > state.xMax && !state.fullRange) {
+      state.fullRange = true;
+      state.xMax = maxBudget;
+    }
   }
 
   btnSmooth.addEventListener('click', () => {
@@ -313,6 +364,14 @@ export function createChart({
     btnLog.classList.toggle('active', state.logX);
     draw();
   });
+  if (btnFullRange) {
+    btnFullRange.addEventListener('click', () => {
+      state.fullRange = !state.fullRange;
+      state.xMin = 0;
+      state.xMax = getDefaultMax();
+      draw();
+    });
+  }
   btnResetZoom.addEventListener('click', resetZoom);
   canvas.addEventListener('dblclick', resetZoom);
 
