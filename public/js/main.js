@@ -280,6 +280,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
   });
 
   render();
+  chart.focusBudget();
   return { render, chart };
 }
 

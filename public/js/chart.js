@@ -83,7 +83,7 @@ export function createChart({
 }) {
   const baseAtk = optAtk[0];
   const state = {
-    yMode: 'ceiling',
+    yMode: 'abs',
     smooth: false,
     logX: false,
     fullRange: false,
@@ -545,7 +545,7 @@ export function createChart({
 
   function focusBudget() {
     const bCur = Math.max(0, Math.min(maxBudget, Math.round(currentBudget)));
-    const half = Math.max(1000, Math.round(bCur * 0.4));
+    const half = Math.max(1000, Math.round(bCur * 0.2));
     const a = Math.max(0, bCur - half);
     const b = Math.min(maxBudget, Math.max(a + 2000, bCur + half));
     if (b > verifiedMaxBudget) state.fullRange = true;

@@ -156,11 +156,15 @@ describe('app integration', () => {
   });
 
   test('fresh load uses 51 + 46/42/39 defaults (= 30,756) with 6 strategy rows and est-box hidden', () => {
-    const { elements } = boot();
+    const { elements, chart } = boot();
     expect(elements.get('total-feed').textContent).toBe('30,756');
     expect(elements.get('opt-levels').textContent).toBe('46 / 42 / 39');
     expect(elements.get('opt-cost').textContent).toBe('30,705 / 51');
     expect(elements.get('est-box').hidden).toBe(true);
+    expect(chart.state.yMode).toBe('abs');
+    expect(chart.state.smooth).toBe(false);
+    expect(chart.state.xMin).toBe(24605);
+    expect(chart.state.xMax).toBe(36907);
     const cmpBody = elements.get('cmp-body');
     expect(cmpBody.children.length).toBe(6);
     expect(cmpBody.innerHTML).toContain('Two maxed');

@@ -110,7 +110,7 @@ describe('createChart rendering and interaction', () => {
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
     const titleEl = makeMockEl('chart-title');
-    const modeSelect = makeMockEl('chart-ymode', { value: 'ceiling' });
+    const modeSelect = makeMockEl('chart-ymode', { value: 'abs' });
     const btnFocus = makeMockEl('btn-focus');
     const btnFullRange = makeMockEl('btn-full-range');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
@@ -143,10 +143,10 @@ describe('createChart rendering and interaction', () => {
       ResizeObserverCtor: undefined
     });
 
-    // Defaults to Smooth ceiling % + Exact
-    expect(chart.state.yMode).toBe('ceiling');
+    // Defaults to Absolute ATK + Exact
+    expect(chart.state.yMode).toBe('abs');
     expect(chart.state.smooth).toBe(false);
-    expect(titleEl.textContent).toContain('Smooth Ceiling');
+    expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
     expect(legend.children.length).toBe(6);
     expect(legend.children[0].hidden).toBe(false);
 
@@ -199,10 +199,15 @@ describe('createChart rendering and interaction', () => {
     expect(titleEl.textContent).toContain('Efficiency');
     expect(legend.children[0].hidden).toBe(false);
 
-    // Near budget centers cleanly around currentBudget (30,756)
+    // Near budget centers +/-20% (min +/-1,000) around currentBudget
+    chart.setBudget(30756);
     btnFocus.dispatch('click');
-    expect(chart.state.xMin).toBeLessThan(30756);
-    expect(chart.state.xMax).toBeGreaterThan(30756);
-    expect(chart.state.xMax - chart.state.xMin).toBeLessThan(30000);
+    expect(chart.state.xMin).toBe(24605);
+    expect(chart.state.xMax).toBe(36907);
+
+    chart.setBudget(500);
+    btnFocus.dispatch('click');
+    expect(chart.state.xMin).toBe(0);
+    expect(chart.state.xMax).toBe(2000);
   });
 });
