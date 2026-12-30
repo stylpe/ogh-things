@@ -62,6 +62,7 @@ function makeMockCanvas() {
     setTransform: (...a) => { calls++; check('setTransform', ...a); },
     clearRect: (...a) => { calls++; check('clearRect', ...a); },
     beginPath: () => { calls++; },
+    closePath: () => { calls++; },
     moveTo: (x, y) => { calls++; check('moveTo', x, y); },
     lineTo: (x, y) => { calls++; check('lineTo', x, y); },
     stroke: () => { calls++; },
@@ -105,7 +106,9 @@ describe('chart helpers', () => {
 describe('createChart rendering and interaction', () => {
   test('supports all 4 Y-axis transforms, Near budget, dotted est. lines, and zero NaN', () => {
     const { canvas, badCoords, dashCalls, getCalls } = makeMockCanvas();
+    const mini = makeMockCanvas();
     const wrap = makeMockEl('chart-wrap');
+    const minimapWrap = makeMockEl('minimap-wrap', { clientWidth: 720, clientHeight: 48 });
     const fakeDoc = { createElement: (tag) => makeMockEl(tag), createTextNode: (t) => t };
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
@@ -118,6 +121,8 @@ describe('createChart rendering and interaction', () => {
     const chart = createChart({
       canvas,
       wrap,
+      minimap: mini.canvas,
+      minimapWrap,
       legend,
       tooltip,
       titleEl,
@@ -181,7 +186,9 @@ describe('createChart rendering and interaction', () => {
     expect(tooltip.innerHTML).toContain('No strategies visible.');
 
     expect(getCalls()).toBeGreaterThan(2000);
+    expect(mini.getCalls()).toBeGreaterThan(500);
     expect(badCoords).toEqual([]);
+    expect(mini.badCoords).toEqual([]);
     expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
 
     // Re-enable first strategy via legend
@@ -209,5 +216,43 @@ describe('createChart rendering and interaction', () => {
     btnFocus.dispatch('click');
     expect(chart.state.xMin).toBe(0);
     expect(chart.state.xMax).toBe(2000);
+
+    // Minimap interactions: pan inside viewport, resize right handle, click outside, double-click reset
+    chart.state.yMode = 'abs';
+    chart.state.logX = false;
+    chart.state.fullRange = false;
+    chart.state.xMin = 20000;
+    chart.state.xMax = 40000;
+    const plotW = 720 - 48 - 14;
+    const pxOf = (b) => 48 + (b / VERIFIED_MAX_BUDGET) * plotW;
+
+    // Pan right by ~100px
+    const panStart = pxOf(30000);
+    mini.canvas.dispatch('pointerdown', { clientX: panStart, pointerId: 1 });
+    mini.canvas.dispatch('pointermove', { clientX: panStart + 100, pointerId: 1 });
+    mini.canvas.dispatch('pointerup', { clientX: panStart + 100, pointerId: 1 });
+    expect(chart.state.xMin).toBeGreaterThan(20000);
+    expect(chart.state.xMax).toBeGreaterThan(40000);
+    expect(chart.state.xMax).toBeLessThanOrEqual(VERIFIED_MAX_BUDGET);
+
+    // Resize right edge inward
+    const prevMax = chart.state.xMax;
+    const rEdge = pxOf(prevMax);
+    mini.canvas.dispatch('pointerdown', { clientX: rEdge, pointerId: 1 });
+    mini.canvas.dispatch('pointermove', { clientX: rEdge - 50, pointerId: 1 });
+    mini.canvas.dispatch('pointerup', { clientX: rEdge - 50, pointerId: 1 });
+    expect(chart.state.xMax).toBeLessThan(prevMax);
+    expect(chart.state.xMin).toBeLessThan(chart.state.xMax);
+
+    // Click outside viewport (near far right) re-centers window
+    const clickX = pxOf(78000);
+    mini.canvas.dispatch('pointerdown', { clientX: clickX, pointerId: 1 });
+    mini.canvas.dispatch('pointerup', { clientX: clickX, pointerId: 1 });
+    expect(chart.state.xMax).toBeGreaterThan(70000);
+
+    // Double-click resets zoom to full verified range
+    mini.canvas.dispatch('dblclick');
+    expect(chart.state.xMin).toBe(0);
+    expect(chart.state.xMax).toBe(VERIFIED_MAX_BUDGET);
   });
 });

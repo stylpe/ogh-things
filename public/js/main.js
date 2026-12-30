@@ -62,6 +62,8 @@ export function initApp(doc = document, storage = localStorage, win = window) {
   const chart = createChart({
     canvas: doc.getElementById('strat-chart'),
     wrap: doc.getElementById('chart-wrap'),
+    minimap: doc.getElementById('strat-minimap'),
+    minimapWrap: doc.getElementById('minimap-wrap'),
     legend: chartLegend,
     tooltip: doc.getElementById('chart-tooltip'),
     titleEl: doc.getElementById('chart-title'),

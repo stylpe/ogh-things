@@ -57,6 +57,8 @@ function strokeSegmented(ctx, pts, yToPx) {
 export function createChart({
   canvas,
   wrap,
+  minimap,
+  minimapWrap,
   legend,
   tooltip,
   titleEl,
@@ -255,6 +257,177 @@ export function createChart({
       pts.push([px, y, estMask[bRaw] === 1, bRaw]);
     }
     return pts;
+  }
+
+  function getMinimapMetrics() {
+    const pad = { top: 4, right: 14, bottom: 4, left: 48 };
+    const cssW = (minimapWrap && minimapWrap.clientWidth) || wrap.clientWidth || 680;
+    const cssH = (minimapWrap && minimapWrap.clientHeight) || 48;
+    const plotW = Math.max(1, cssW - pad.left - pad.right);
+    const plotH = Math.max(1, cssH - pad.top - pad.bottom);
+    const fullMax = Math.max(1, getDefaultMax());
+    const toT = (b) => (state.logX ? Math.log(Math.max(0, b) + LOG_K) : b);
+    const fromT = (t) => (state.logX ? Math.exp(t) - LOG_K : t);
+    const tMin = toT(0);
+    const tMax = toT(fullMax);
+    const tSpan = Math.max(1e-6, tMax - tMin);
+    const xToPx = (b) => pad.left + ((toT(Math.max(0, Math.min(fullMax, b))) - tMin) / tSpan) * plotW;
+    const pxToX = (px) => {
+      const frac = Math.max(0, Math.min(1, (px - pad.left) / plotW));
+      return Math.max(0, Math.min(fullMax, fromT(tMin + frac * tSpan)));
+    };
+    return { pad, cssW, cssH, plotW, plotH, fullMax, tMin, tMax, tSpan, toT, fromT, xToPx, pxToX };
+  }
+
+  function drawMinimap() {
+    if (!minimap) return;
+    const ctx = minimap.getContext('2d');
+    if (!ctx) return;
+    const { pad, cssW, cssH, plotW, plotH, fullMax, xToPx, pxToX } = getMinimapMetrics();
+    const dpr = Math.max(1, win.devicePixelRatio || 1);
+    minimap.width = Math.round(cssW * dpr);
+    minimap.height = Math.round(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    // Subtle frame matching main chart horizontal plot region
+    ctx.fillStyle = 'rgba(15, 17, 21, 0.55)';
+    ctx.fillRect(pad.left, pad.top, plotW, plotH);
+    ctx.strokeStyle = '#262b36';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pad.left + 0.5, pad.top + 0.5, Math.max(1, plotW - 1), Math.max(1, plotH - 1));
+
+    const mode = state.yMode;
+    const stride = 3;
+    const samplePxs = [];
+    for (let i = 0; i < plotW; i += stride) samplePxs.push(pad.left + i);
+    samplePxs.push(pad.left + plotW);
+
+    const buildMiniPts = (isOpt, s) => {
+      const prefArr = mode === 'rel' ? s.pref : isOpt ? optPrefAtk : s.prefAtk;
+      const estMask = isOpt ? optIsEst : mode === 'rel' || mode === 'ceiling' ? s.isEst : s.ownIsEst;
+      const pts = [];
+      for (const px of samplePxs) {
+        const b0 = Math.max(0, Math.min(maxBudget, Math.floor(pxToX(px - stride / 2))));
+        const b1 = Math.max(b0 + 1, Math.min(maxBudget + 1, Math.ceil(pxToX(px + stride / 2)) + 1));
+        const bMid = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
+        const val = (prefArr[b1] - prefArr[b0]) / (b1 - b0);
+        let y = val;
+        if (mode === 'ceiling') y = (val / optEnvelope[bMid]) * 100;
+        else if (mode === 'eff') y = (val - baseAtk) / Math.max(1, bMid);
+        pts.push([px, y, estMask[bMid] === 1, bMid]);
+      }
+      return pts;
+    };
+
+    const enabled = strategies.filter((s) => s.enabled);
+    const series = [];
+    const clipEarlyEff = mode === 'eff' && fullMax >= 5000;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let fbMinY = Infinity;
+    let fbMaxY = -Infinity;
+
+    const track = (pts) => {
+      for (const p of pts) {
+        const y = p[1];
+        if (!Number.isFinite(y)) continue;
+        if (y < fbMinY) fbMinY = y;
+        if (y > fbMaxY) fbMaxY = y;
+        if (!clipEarlyEff || p[3] >= 1000) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    };
+
+    if (mode !== 'rel' && state.showOptimal) {
+      const pts = buildMiniPts(true, null);
+      track(pts);
+      series.push({ color: '#e6e8ee', alpha: 0.75, width: 1.25, fill: mode === 'abs', pts });
+    }
+    for (const s of enabled) {
+      const pts = buildMiniPts(false, s);
+      track(pts);
+      series.push({ color: s.color, alpha: 0.35, width: 1, fill: false, pts });
+    }
+
+    if (!Number.isFinite(minY)) minY = fbMinY;
+    if (!Number.isFinite(maxY)) maxY = fbMaxY;
+
+    let yMin;
+    let yMax;
+    if (mode === 'ceiling' || mode === 'rel') {
+      yMin = Number.isFinite(minY) ? Math.max(0, minY - 2) : 85;
+      yMax = 100.5;
+    } else if (mode === 'abs') {
+      yMin = 0;
+      yMax = Number.isFinite(maxY) && maxY > 0 ? maxY * 1.05 : optAtk[fullMax] || 100;
+    } else {
+      yMin = Number.isFinite(minY) ? Math.max(0, minY * 0.92) : 0.2;
+      yMax = Number.isFinite(maxY) && maxY > yMin ? maxY * 1.06 : yMin + 0.2;
+    }
+    const yToPx = (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.left, pad.top, plotW, plotH);
+    ctx.clip();
+
+    for (const { color, alpha, width, fill, pts } of series) {
+      if (pts.length === 0) continue;
+      if (fill) {
+        ctx.fillStyle = 'rgba(230, 232, 238, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pad.top + plotH);
+        for (const p of pts) ctx.lineTo(p[0], yToPx(p[1]));
+        ctx.lineTo(pts[pts.length - 1][0], pad.top + plotH);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = 'round';
+      strokeSegmented(ctx, pts, yToPx);
+    }
+    ctx.restore();
+
+    // Current budget vertical marker
+    if (currentBudget >= 0 && currentBudget <= fullMax) {
+      const cx = xToPx(currentBudget);
+      ctx.strokeStyle = 'rgba(110, 168, 254, 0.8)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(cx, pad.top);
+      ctx.lineTo(cx, pad.top + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Dimmed curtains outside active viewport + crisp handles
+    const selL = xToPx(state.xMin);
+    const selR = xToPx(state.xMax);
+    const rightEdge = pad.left + plotW;
+    ctx.fillStyle = 'rgba(15, 17, 21, 0.6)';
+    if (selL > pad.left) ctx.fillRect(pad.left, pad.top, selL - pad.left, plotH);
+    if (selR < rightEdge) ctx.fillRect(selR, pad.top, rightEdge - selR, plotH);
+
+    const selW = Math.max(2, selR - selL);
+    ctx.fillStyle = 'rgba(110, 168, 254, 0.14)';
+    ctx.fillRect(selL, pad.top, selW, plotH);
+    ctx.strokeStyle = 'rgba(110, 168, 254, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(selL, pad.top + 0.5, selW, Math.max(1, plotH - 1));
+
+    const drawHandle = (hx) => {
+      const clampedX = Math.max(pad.left + 1.5, Math.min(rightEdge - 1.5, hx));
+      ctx.fillStyle = '#6ea8fe';
+      ctx.fillRect(clampedX - 1.5, pad.top + 6, 3, Math.max(8, plotH - 12));
+    };
+    drawHandle(selL);
+    drawHandle(selR);
   }
 
   function draw() {
@@ -489,6 +662,7 @@ export function createChart({
     ctx.restore();
 
     btnResetZoom.hidden = state.xMin === 0 && state.xMax === getDefaultMax();
+    drawMinimap();
   }
 
   function renderLegend() {
@@ -639,8 +813,117 @@ export function createChart({
     }
   });
 
+  if (minimap) {
+    const HANDLE_HIT = 8;
+    const MIN_SPAN = 50;
+    let miniDrag = null;
+
+    const hitMode = (x, selL, selR) => {
+      if (Math.abs(x - selL) <= HANDLE_HIT) return 'resize-left';
+      if (Math.abs(x - selR) <= HANDLE_HIT) return 'resize-right';
+      if (x > selL && x < selR) return 'pan';
+      return 'brush';
+    };
+
+    minimap.addEventListener('pointerdown', (e) => {
+      const rect = minimap.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const m = getMinimapMetrics();
+      const selL = m.xToPx(state.xMin);
+      const selR = m.xToPx(state.xMax);
+      const mode = hitMode(x, selL, selR);
+      miniDrag = {
+        mode,
+        startX: x,
+        curX: x,
+        startMin: state.xMin,
+        startMax: state.xMax,
+        startTMin: m.toT(state.xMin),
+        startTMax: m.toT(state.xMax)
+      };
+      if (minimap.style) minimap.style.cursor = mode === 'pan' ? 'grabbing' : mode === 'brush' ? 'crosshair' : 'ew-resize';
+      if (minimap.setPointerCapture) minimap.setPointerCapture(e.pointerId);
+    });
+
+    minimap.addEventListener('pointermove', (e) => {
+      const rect = minimap.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const m = getMinimapMetrics();
+      if (!miniDrag) {
+        if (minimap.style) {
+          const mode = hitMode(x, m.xToPx(state.xMin), m.xToPx(state.xMax));
+          minimap.style.cursor = mode === 'pan' ? 'grab' : mode === 'brush' ? 'crosshair' : 'ew-resize';
+        }
+        return;
+      }
+      miniDrag.curX = x;
+      if (miniDrag.mode === 'pan') {
+        const dt = ((x - miniDrag.startX) / m.plotW) * m.tSpan;
+        let t0 = miniDrag.startTMin + dt;
+        let t1 = miniDrag.startTMax + dt;
+        if (t0 < m.tMin) {
+          t1 += m.tMin - t0;
+          t0 = m.tMin;
+        }
+        if (t1 > m.tMax) {
+          t0 -= t1 - m.tMax;
+          t1 = m.tMax;
+        }
+        state.xMin = Math.max(0, Math.round(m.fromT(t0)));
+        state.xMax = Math.min(m.fullMax, Math.max(state.xMin + MIN_SPAN, Math.round(m.fromT(t1))));
+        draw();
+      } else if (miniDrag.mode === 'resize-left') {
+        const b = Math.round(m.pxToX(x));
+        state.xMin = Math.max(0, Math.min(state.xMax - MIN_SPAN, b));
+        draw();
+      } else if (miniDrag.mode === 'resize-right') {
+        const b = Math.round(m.pxToX(x));
+        state.xMax = Math.min(m.fullMax, Math.max(state.xMin + MIN_SPAN, b));
+        draw();
+      } else if (miniDrag.mode === 'brush' && Math.abs(x - miniDrag.startX) >= 6) {
+        const a = Math.floor(m.pxToX(Math.min(miniDrag.startX, x)));
+        const b = Math.ceil(m.pxToX(Math.max(miniDrag.startX, x)));
+        if (b - a >= MIN_SPAN) {
+          state.xMin = a;
+          state.xMax = b;
+          draw();
+        }
+      }
+    });
+
+    const endMiniDrag = () => {
+      if (!miniDrag) return;
+      if (miniDrag.mode === 'brush' && Math.abs(miniDrag.curX - miniDrag.startX) < 6) {
+        const m = getMinimapMetrics();
+        const tHalf = (miniDrag.startTMax - miniDrag.startTMin) / 2;
+        const tCenter = m.toT(m.pxToX(miniDrag.curX));
+        let t0 = tCenter - tHalf;
+        let t1 = tCenter + tHalf;
+        if (t0 < m.tMin) {
+          t1 += m.tMin - t0;
+          t0 = m.tMin;
+        }
+        if (t1 > m.tMax) {
+          t0 -= t1 - m.tMax;
+          t1 = m.tMax;
+        }
+        state.xMin = Math.max(0, Math.round(m.fromT(t0)));
+        state.xMax = Math.min(m.fullMax, Math.max(state.xMin + MIN_SPAN, Math.round(m.fromT(t1))));
+        draw();
+      }
+      miniDrag = null;
+      if (minimap.style) minimap.style.cursor = 'grab';
+    };
+
+    minimap.addEventListener('pointerup', endMiniDrag);
+    minimap.addEventListener('pointercancel', endMiniDrag);
+    minimap.addEventListener('dblclick', resetZoom);
+  }
+
   if (ResizeObserverCtor) {
-    new ResizeObserverCtor(() => draw()).observe(wrap);
+    const ro = new ResizeObserverCtor(() => draw());
+    ro.observe(wrap);
+    if (minimapWrap) ro.observe(minimapWrap);
   }
   win.addEventListener('resize', draw);
   renderLegend();
