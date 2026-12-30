@@ -8,7 +8,7 @@ Zero-dependency static web app for finding the optimal (and zero-respec) feed sp
 public/
   index.html         Semantic markup & UI
   styles.css         Dark theme styles
-  assets/            Unaltered Fan Kit pixel icons & pet sprites (7 PNGs)
+  assets/            Unaltered Fan Kit pixel UI icons (4 PNGs)
   js/
     data.js          Verified Lv. 1–56 stat/cost curve (RAW, LEVELS, MAX_BUDGET)
     solver.js        Pure solver, Pareto breakpoints, Hull/5k+2/Even/Single paths & metrics
@@ -44,7 +44,7 @@ bun run cf:whoami    # Check Cloudflare CLI auth status
 
 ## Fan Kit Assets & Attribution
 
-Selected unaltered pixel icons and pet sprites in `public/assets/` come from the official [Overgeared Hero Fan Kit](https://overgearedhero.com/en/notice/fan-kit-release-notice/). Keep this project non-commercial and ad-free, do not use official 5minlab / Overgeared Hero logos, and preserve the copyright notice in `public/index.html`.
+Selected unaltered pixel UI icons in `public/assets/` come from the official [Overgeared Hero Fan Kit](https://overgearedhero.com/en/notice/fan-kit-release-notice/). Keep this project non-commercial and ad-free, do not use official 5minlab / Overgeared Hero logos, and preserve the copyright notice in `public/index.html`.
 
 © 5minlab Corp. All rights reserved.
 

@@ -287,30 +287,11 @@ button.active {
   flex-shrink: 0;
   display: inline-block;
 }
-.page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
 .title-row {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin: 0;
-}
-.pet-trio {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.pet-sprite {
-  transition: transform 140ms ease;
-}
-.pet-sprite:hover {
-  transform: translateY(-3px);
+  margin: 0 0 14px;
 }
 .tldr-title,
 .stat .k,

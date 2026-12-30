@@ -123,7 +123,7 @@ describe('public/index.html integrity', () => {
     expect(html).toContain('Unofficial fan-made tool');
 
     const assetRefs = new Set([...html.matchAll(/\.\/assets\/([A-Za-z0-9._-]+\.png)/g)].map((m) => m[1]));
-    expect(assetRefs.size).toBeGreaterThanOrEqual(7);
+    expect(assetRefs.size).toBe(4);
     for (const file of assetRefs) {
       const assetPath = new URL(`../public/assets/${file}`, import.meta.url);
       expect(fs.existsSync(assetPath)).toBe(true);
