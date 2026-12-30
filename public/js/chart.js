@@ -271,6 +271,7 @@ export function createChart({
     ctx.beginPath();
     ctx.rect(pad.left, pad.top, plotW, plotH);
     ctx.clip();
+    ctx.globalAlpha = 0.5;
     for (const { s, pts } of seriesData) {
       if (pts.length === 0) continue;
       ctx.strokeStyle = s.color;
