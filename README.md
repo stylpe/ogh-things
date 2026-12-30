@@ -8,6 +8,7 @@ Zero-dependency static web app for finding the optimal (and zero-respec) feed sp
 public/
   index.html         Semantic markup & UI
   styles.css         Dark theme styles
+  LICENSE.txt        Deployed MIT license + Fan Kit carve-out notice
   assets/            Unaltered Fan Kit pixel UI icons (4 PNGs)
   js/
     data.js          Verified Lv. 1–56 stat/cost curve (RAW, LEVELS, MAX_BUDGET)
@@ -47,6 +48,12 @@ bun run cf:whoami    # Check Cloudflare CLI auth status
 Selected unaltered pixel UI icons in `public/assets/` come from the official [Overgeared Hero Fan Kit](https://overgearedhero.com/en/notice/fan-kit-release-notice/). Keep this project non-commercial and ad-free, do not use official 5minlab / Overgeared Hero logos, and preserve the copyright notice in `public/index.html`.
 
 © 5minlab Corp. All rights reserved.
+
+## License
+
+Source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Mikal H Henriksen`, made by **Super Mikal**).
+
+Icon files in `public/assets/` are excluded from the MIT License and remain subject to 5minlab's Fan Kit Terms of Use (`© 5minlab Corp. All rights reserved.`).
 
 ## Why `wrangler.jsonc` Instead of `cf` CLI 1.0 (`cloudflare.config.ts`)
 

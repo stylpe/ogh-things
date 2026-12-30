@@ -129,6 +129,20 @@ describe('public/index.html integrity', () => {
       expect(fs.existsSync(assetPath)).toBe(true);
     }
   });
+
+  test('includes matching MIT license files, author credit, and package.json license', () => {
+    const rootLicense = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8');
+    const publicLicense = fs.readFileSync(new URL('../public/LICENSE.txt', import.meta.url), 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+    expect(publicLicense).toBe(rootLicense);
+    expect(rootLicense).toContain('MIT License');
+    expect(rootLicense).toContain('Copyright (c) 2026 Mikal H Henriksen');
+    expect(rootLicense).toContain('© 5minlab Corp. All rights reserved.');
+    expect(html).toContain('Super Mikal');
+    expect(html).toContain('href="./LICENSE.txt"');
+    expect(pkg.license).toBe('MIT');
+  });
 });
 
 describe('app integration', () => {
