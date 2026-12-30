@@ -29,7 +29,7 @@ export function computeNiceTicks(xMin, xMax, logX, maxBudget) {
 }
 
 function niceStep(span, targetTicks = 5) {
-  const rough = Math.max(1, span) / targetTicks;
+  const rough = Math.max(1e-6, span) / targetTicks;
   const pow = Math.pow(10, Math.floor(Math.log10(rough)));
   const mult = rough / pow;
   return mult <= 1 ? pow : mult <= 2 ? 2 * pow : mult <= 5 ? 5 * pow : 10 * pow;
@@ -60,11 +60,11 @@ export function createChart({
   legend,
   tooltip,
   titleEl,
-  btnAbs,
-  btnRel,
+  modeSelect,
   btnSmooth,
   btnExact,
   btnLog,
+  btnFocus,
   btnFullRange,
   btnResetZoom,
   strategies,
@@ -72,6 +72,7 @@ export function createChart({
   optIsEst,
   optPrefAtk,
   optExactPts,
+  optEnvelope,
   maxBudget,
   verifiedMaxBudget = maxBudget,
   verifiedMaxLv = 56,
@@ -80,8 +81,9 @@ export function createChart({
   win = window,
   ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined
 }) {
+  const baseAtk = optAtk[0];
   const state = {
-    relative: false,
+    yMode: 'ceiling',
     smooth: false,
     logX: false,
     fullRange: false,
@@ -96,8 +98,22 @@ export function createChart({
   let optLegendBtn = null;
   const legendAvgEls = new Map();
 
+  const TITLES = {
+    ceiling: 'ATK vs. Smooth Ceiling (% of Envelope)',
+    eff: 'Cumulative Efficiency ((ATK − 90) / Feed)',
+    rel: 'ATK Relative to Optimal (% of Optimal vs. Pet Feed)',
+    abs: 'Total ATK vs. Pet Feed'
+  };
+
   function getDefaultMax() {
     return state.fullRange ? maxBudget : verifiedMaxBudget;
+  }
+
+  function transformAtk(mode, atk, b) {
+    if (mode === 'ceiling') return (atk / optEnvelope[b]) * 100;
+    if (mode === 'eff') return b > 0 ? (atk - baseAtk) / b : 0;
+    if (mode === 'rel') return (atk / optAtk[b]) * 100;
+    return atk;
   }
 
   function getPlotMetrics() {
@@ -123,18 +139,13 @@ export function createChart({
   }
 
   function syncModeUI() {
-    if (titleEl) {
-      titleEl.textContent = state.relative
-        ? 'ATK Relative to Optimal (% of Optimal vs. Pet Feed)'
-        : 'Total ATK vs. Pet Feed';
-    }
-    if (btnAbs) btnAbs.classList.toggle('active', !state.relative);
-    if (btnRel) btnRel.classList.toggle('active', state.relative);
+    if (titleEl) titleEl.textContent = TITLES[state.yMode] || TITLES.ceiling;
+    if (modeSelect && modeSelect.value !== state.yMode) modeSelect.value = state.yMode;
     btnSmooth.classList.toggle('active', state.smooth);
     btnExact.classList.toggle('active', !state.smooth);
     btnLog.classList.toggle('active', state.logX);
     if (btnFullRange) btnFullRange.classList.toggle('active', state.fullRange);
-    if (optLegendBtn) optLegendBtn.hidden = state.relative;
+    if (optLegendBtn) optLegendBtn.hidden = state.yMode === 'rel';
   }
 
   function syncLegendAverages() {
@@ -159,16 +170,18 @@ export function createChart({
       const r = s.evalAt(b);
       const pct = ((r.atk / best.atk) * 100).toFixed(2);
       const diff = r.atk - best.atk;
+      const effStr = state.yMode === 'eff' && b > 0 ? `${((r.atk - baseAtk) / b).toFixed(3)}/f · ` : '';
       const est = r.lvs[0] > verifiedMaxLv ? ' <span class="warn">est.</span>' : '';
       return `<div class="tt-row">
         <span class="tt-name"><span class="legend-dot" style="background:${s.color}"></span>${s.name}</span>
-        <span class="mono">${fmt(r.atk)} <span class="muted">(${pct}% · ${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span>${est}</span>
+        <span class="mono">${fmt(r.atk)} <span class="muted">(${effStr}${pct}% · ${r.lvs.join('/')} · ${diff === 0 ? '±0' : fmt(diff)})</span>${est}</span>
       </div>`;
     }).join('');
 
     const optEst = best.lvs[0] > verifiedMaxLv ? ' <span class="warn">est.</span>' : '';
+    const optEff = state.yMode === 'eff' && b > 0 ? ` · ${((best.atk - baseAtk) / b).toFixed(3)}/f` : '';
     tooltip.innerHTML =
-      `<div class="tt-head mono">${fmt(b)} feed · Opt ${best.lvs.join(' / ')} (${fmt(best.atk)} ATK)${optEst}</div>` +
+      `<div class="tt-head mono">${fmt(b)} feed · Opt ${best.lvs.join(' / ')} (${fmt(best.atk)} ATK${optEff})${optEst}</div>` +
       (rowsHtml || '<div class="muted">No strategies visible.</div>');
     tooltip.hidden = false;
 
@@ -179,26 +192,67 @@ export function createChart({
   }
 
   function buildExactPts(exactList, x0, x1, startY, endY, startEst, endEst, yBeforeKey, yAfterKey, xToPx) {
-    const pts = [[xToPx(x0), startY, startEst]];
+    const pts = [[xToPx(x0), startY, startEst, x0]];
     for (const pt of exactList) {
       if (pt.cost <= x0) continue;
       if (pt.cost > x1) break;
       const px = xToPx(pt.cost);
-      pts.push([px, pt[yBeforeKey], pt.isEstBefore], [px, pt[yAfterKey], pt.isEstAfter]);
+      pts.push([px, pt[yBeforeKey], pt.isEstBefore, pt.cost], [px, pt[yAfterKey], pt.isEstAfter, pt.cost]);
     }
-    pts.push([xToPx(x1), endY, endEst]);
+    pts.push([xToPx(x1), endY, endEst, x1]);
     return pts;
   }
 
-  function buildSmoothPts(prefArr, estMask, pad, plotW, pxToX) {
+  // Samples smooth glides (1 / H(b) or 1 / b) between exact upgrade jumps so curves
+  // stay accurate without aliasing while preserving sharp vertical steps at upgrades.
+  function buildContinuousExactPts(absList, evalAtk, estMask, x0, x1, mode, xToPx, pxToX) {
+    const startB = mode === 'eff' ? Math.max(1, x0) : x0;
+    if (startB > x1) return [];
+    let prevB = startB;
+    let prevAtk = evalAtk(startB);
+    const pts = [[xToPx(startB), transformAtk(mode, prevAtk, startB), estMask[startB] === 1, startB]];
+
+    const emitSpan = (bStart, bEnd, atk) => {
+      const pxA = xToPx(bStart);
+      const pxB = xToPx(bEnd);
+      const pxSpan = pxB - pxA;
+      if (pxSpan > 10) {
+        const steps = Math.ceil(pxSpan / 8);
+        for (let k = 1; k < steps; k++) {
+          const bMid = Math.max(bStart, Math.min(bEnd, Math.round(pxToX(pxA + (pxSpan * k) / steps))));
+          if (bMid > bStart && bMid < bEnd) {
+            pts.push([xToPx(bMid), transformAtk(mode, atk, bMid), estMask[bMid] === 1, bMid]);
+          }
+        }
+      }
+      pts.push([pxB, transformAtk(mode, atk, bEnd), estMask[bEnd] === 1, bEnd]);
+    };
+
+    for (const pt of absList) {
+      if (pt.cost <= startB) continue;
+      if (pt.cost > x1) break;
+      emitSpan(prevB, pt.cost, prevAtk);
+      pts.push([xToPx(pt.cost), transformAtk(mode, pt.atkAfter, pt.cost), estMask[pt.cost] === 1, pt.cost]);
+      prevB = pt.cost;
+      prevAtk = pt.atkAfter;
+    }
+    if (prevB < x1) emitSpan(prevB, x1, prevAtk);
+    return pts;
+  }
+
+  function buildSmoothPts(prefArr, estMask, mode, pad, plotW, pxToX) {
     const pts = [];
     const pxSteps = Math.max(1, Math.floor(plotW));
     for (let i = 0; i <= pxSteps; i++) {
       const px = pad.left + i;
       const b0 = Math.max(0, Math.min(maxBudget, Math.floor(pxToX(px - 6))));
       const b1 = Math.max(b0 + 1, Math.min(maxBudget + 1, Math.ceil(pxToX(px + 6)) + 1));
-      const bMid = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
-      pts.push([px, (prefArr[b1] - prefArr[b0]) / (b1 - b0), estMask[bMid] === 1]);
+      const bRaw = Math.max(0, Math.min(maxBudget, Math.round(pxToX(px))));
+      const val = (prefArr[b1] - prefArr[b0]) / (b1 - b0);
+      let y = val;
+      if (mode === 'ceiling') y = (val / optEnvelope[bRaw]) * 100;
+      else if (mode === 'eff') y = (val - baseAtk) / Math.max(1, bRaw);
+      pts.push([px, y, estMask[bRaw] === 1, bRaw]);
     }
     return pts;
   }
@@ -215,85 +269,104 @@ export function createChart({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
+    const mode = state.yMode;
     const x0 = Math.max(0, Math.min(maxBudget, Math.floor(state.xMin)));
     const x1 = Math.max(x0, Math.min(maxBudget, Math.floor(state.xMax)));
     const enabled = strategies.filter((s) => s.enabled);
     const seriesData = [];
+    const clipEarlyEff = mode === 'eff' && x0 < 1000 && x1 >= 5000;
     let minY = Infinity;
     let maxY = -Infinity;
+    let fbMinY = Infinity;
+    let fbMaxY = -Infinity;
 
     const track = (pts) => {
       for (const p of pts) {
-        if (p[1] < minY) minY = p[1];
-        if (p[1] > maxY) maxY = p[1];
+        const y = p[1];
+        if (!Number.isFinite(y)) continue;
+        if (y < fbMinY) fbMinY = y;
+        if (y > fbMaxY) fbMaxY = y;
+        if (!clipEarlyEff || p[3] >= 1000) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
       }
     };
 
-    if (!state.relative && state.showOptimal) {
-      const pts = state.smooth
-        ? buildSmoothPts(optPrefAtk, optIsEst, pad, plotW, pxToX)
-        : buildExactPts(
-            optExactPts,
-            x0,
-            x1,
-            optAtk[x0],
-            optAtk[x1],
-            optIsEst[x0] === 1,
-            optIsEst[x1] === 1,
-            'atkBefore',
-            'atkAfter',
-            xToPx
-          );
+    const buildSeriesPts = (isOpt, s) => {
+      const prefArr = mode === 'rel' ? s.pref : isOpt ? optPrefAtk : s.prefAtk;
+      const estMask = isOpt ? optIsEst : mode === 'rel' || mode === 'ceiling' ? s.isEst : s.ownIsEst;
+      if (state.smooth) {
+        return buildSmoothPts(prefArr, estMask, mode, pad, plotW, pxToX);
+      }
+      if (mode === 'rel') {
+        return buildExactPts(
+          s.exactPts,
+          x0,
+          x1,
+          (s.evalAt(x0).atk / optAtk[x0]) * 100,
+          (s.evalAt(x1).atk / optAtk[x1]) * 100,
+          estMask[x0] === 1,
+          estMask[x1] === 1,
+          'pctBefore',
+          'pctAfter',
+          xToPx
+        );
+      }
+      if (mode === 'abs') {
+        const list = isOpt ? optExactPts : s.absExactPts;
+        const evalAtk = isOpt ? (b) => optAtk[b] : (b) => s.evalAt(b).atk;
+        return buildExactPts(
+          list,
+          x0,
+          x1,
+          evalAtk(x0),
+          evalAtk(x1),
+          estMask[x0] === 1,
+          estMask[x1] === 1,
+          'atkBefore',
+          'atkAfter',
+          xToPx
+        );
+      }
+      const list = isOpt ? optExactPts : s.absExactPts;
+      const evalAtk = isOpt ? (b) => optAtk[b] : (b) => s.evalAt(b).atk;
+      return buildContinuousExactPts(list, evalAtk, estMask, x0, x1, mode, xToPx, pxToX);
+    };
+
+    if (mode !== 'rel' && state.showOptimal) {
+      const pts = buildSeriesPts(true, null);
       track(pts);
       seriesData.push({ color: '#e6e8ee', alpha: 0.75, pts });
     }
 
     for (const s of enabled) {
-      let pts;
-      if (state.relative) {
-        pts = state.smooth
-          ? buildSmoothPts(s.pref, s.isEst, pad, plotW, pxToX)
-          : buildExactPts(
-              s.exactPts,
-              x0,
-              x1,
-              (s.evalAt(x0).atk / optAtk[x0]) * 100,
-              (s.evalAt(x1).atk / optAtk[x1]) * 100,
-              s.isEst[x0] === 1,
-              s.isEst[x1] === 1,
-              'pctBefore',
-              'pctAfter',
-              xToPx
-            );
-      } else {
-        pts = state.smooth
-          ? buildSmoothPts(s.prefAtk, s.ownIsEst, pad, plotW, pxToX)
-          : buildExactPts(
-              s.absExactPts,
-              x0,
-              x1,
-              s.evalAt(x0).atk,
-              s.evalAt(x1).atk,
-              s.ownIsEst[x0] === 1,
-              s.ownIsEst[x1] === 1,
-              'atkBefore',
-              'atkAfter',
-              xToPx
-            );
-      }
+      const pts = buildSeriesPts(false, s);
       track(pts);
       seriesData.push({ color: s.color, alpha: 0.5, pts });
     }
 
+    if (!Number.isFinite(minY)) minY = fbMinY;
+    if (!Number.isFinite(maxY)) maxY = fbMaxY;
+
     let yMin;
     let yMax;
     let yStep;
-    if (state.relative) {
+    if (mode === 'ceiling' || mode === 'rel') {
       if (!Number.isFinite(minY)) minY = 90;
       const rawRange = Math.max(0.5, 100 - minY);
       yStep = rawRange <= 4 ? 1 : rawRange <= 10 ? 2 : rawRange <= 25 ? 5 : rawRange <= 55 ? 10 : 20;
       yMin = Math.max(0, Math.floor((minY - yStep * 0.6) / yStep) * yStep);
       yMax = 100.5;
+    } else if (mode === 'eff') {
+      if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+        minY = 0.2;
+        maxY = 0.5;
+      }
+      const span = Math.max(0.02, maxY - minY);
+      yStep = niceStep(span, 5);
+      yMin = Math.max(0, Math.floor((minY - yStep * 0.35) / yStep) * yStep);
+      yMax = maxY + yStep * 0.35;
     } else {
       if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
         minY = 0;
@@ -304,26 +377,29 @@ export function createChart({
       yMin = x0 === 0 ? 0 : Math.max(0, Math.floor(minY / yStep) * yStep);
       yMax = Math.max(yMin + yStep, maxY + yStep * 0.25);
     }
-    const yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
+    const yToPx = (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
 
     // Gridlines and Y labels
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const yStart = state.relative ? yMin : Math.ceil(yMin / yStep) * yStep;
-    const yEnd = state.relative ? 100 : yMax;
+    const isPct = mode === 'ceiling' || mode === 'rel';
+    const yStart = isPct ? yMin : Math.ceil(yMin / yStep) * yStep;
+    const yEnd = isPct ? 100 : yMax;
+    const effDecimals = yStep < 0.05 ? 3 : 2;
     for (let y = yStart; y <= yEnd + 1e-6; y += yStep) {
       const py = yToPx(y);
-      const isOptRef = state.relative && y === 100;
-      ctx.strokeStyle = isOptRef ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
+      const isRef = isPct && y === 100;
+      ctx.strokeStyle = isRef ? 'rgba(230, 232, 238, 0.35)' : '#262b36';
       ctx.lineWidth = 1;
-      ctx.setLineDash(isOptRef ? [4, 4] : []);
+      ctx.setLineDash(isRef ? [4, 4] : []);
       ctx.beginPath();
       ctx.moveTo(pad.left, py);
       ctx.lineTo(pad.left + plotW, py);
       ctx.stroke();
-      ctx.fillStyle = isOptRef ? '#e6e8ee' : '#8b93a7';
-      ctx.fillText(state.relative ? `${y}%` : fmtFeedShort(y), pad.left - 6, py);
+      ctx.fillStyle = isRef ? '#e6e8ee' : '#8b93a7';
+      const label = isPct ? `${y}%` : mode === 'eff' ? y.toFixed(effDecimals) : fmtFeedShort(y);
+      ctx.fillText(label, pad.left - 6, py);
     }
     ctx.setLineDash([]);
 
@@ -383,11 +459,11 @@ export function createChart({
       ctx.lineJoin = 'round';
       strokeSegmented(ctx, pts, yToPx);
     }
-    ctx.restore();
 
-    // Hover crosshair and exact dots
+    // Hover crosshair and exact dots (clipped so eff spikes above yMax don't bleed out)
     if (state.hoverBudget !== null && state.hoverBudget >= state.xMin && state.hoverBudget <= state.xMax) {
       const hx = xToPx(state.hoverBudget);
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = 'rgba(230, 232, 238, 0.4)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -396,22 +472,21 @@ export function createChart({
       ctx.stroke();
 
       const b = Math.max(0, Math.min(maxBudget, Math.round(state.hoverBudget)));
-      const curOpt = optAtk[b];
-      if (!state.relative && state.showOptimal) {
+      if (mode !== 'rel' && state.showOptimal) {
         ctx.fillStyle = '#e6e8ee';
         ctx.beginPath();
-        ctx.arc(hx, yToPx(curOpt), 3.5, 0, Math.PI * 2);
+        ctx.arc(hx, yToPx(transformAtk(mode, optAtk[b], b)), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
       for (const s of enabled) {
-        const atk = s.evalAt(b).atk;
-        const yVal = state.relative ? (atk / curOpt) * 100 : atk;
+        const yVal = transformAtk(mode, s.evalAt(b).atk, b);
         ctx.fillStyle = s.color;
         ctx.beginPath();
         ctx.arc(hx, yToPx(yVal), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    ctx.restore();
 
     btnResetZoom.hidden = state.xMin === 0 && state.xMax === getDefaultMax();
   }
@@ -424,7 +499,7 @@ export function createChart({
     const optBtn = doc.createElement('button');
     optBtn.type = 'button';
     optBtn.className = `legend-btn${state.showOptimal ? '' : ' off'}`;
-    optBtn.hidden = state.relative;
+    optBtn.hidden = state.yMode === 'rel';
     const optDot = doc.createElement('span');
     optDot.className = 'legend-dot';
     optDot.style.background = '#e6e8ee';
@@ -468,6 +543,17 @@ export function createChart({
     draw();
   }
 
+  function focusBudget() {
+    const bCur = Math.max(0, Math.min(maxBudget, Math.round(currentBudget)));
+    const half = Math.max(1000, Math.round(bCur * 0.4));
+    const a = Math.max(0, bCur - half);
+    const b = Math.min(maxBudget, Math.max(a + 2000, bCur + half));
+    if (b > verifiedMaxBudget) state.fullRange = true;
+    state.xMin = a;
+    state.xMax = b;
+    draw();
+  }
+
   function setBudget(budget) {
     currentBudget = budget;
     if (budget > state.xMax && !state.fullRange) {
@@ -476,15 +562,10 @@ export function createChart({
     }
   }
 
-  if (btnAbs) {
-    btnAbs.addEventListener('click', () => {
-      state.relative = false;
-      draw();
-    });
-  }
-  if (btnRel) {
-    btnRel.addEventListener('click', () => {
-      state.relative = true;
+  if (modeSelect) {
+    modeSelect.addEventListener('change', () => {
+      state.yMode = modeSelect.value;
+      if (state.hoverBudget !== null) updateTooltip(state.hoverBudget);
       draw();
     });
   }
@@ -500,6 +581,9 @@ export function createChart({
     state.logX = !state.logX;
     draw();
   });
+  if (btnFocus) {
+    btnFocus.addEventListener('click', focusBudget);
+  }
   if (btnFullRange) {
     btnFullRange.addEventListener('click', () => {
       state.fullRange = !state.fullRange;
@@ -562,5 +646,5 @@ export function createChart({
   renderLegend();
   syncModeUI();
 
-  return { draw, resetZoom, setBudget, state, updateTooltip };
+  return { draw, resetZoom, focusBudget, setBudget, state, updateTooltip };
 }

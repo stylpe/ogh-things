@@ -14,6 +14,7 @@ import {
   HULL_PHASES,
   HULL_STEPS,
   OPT_ATK,
+  OPT_ENVELOPE,
   OPT_PREF_ATK,
   STRATEGIES,
   buildBlock5k2Steps,
@@ -222,6 +223,14 @@ describe('strategies and metrics', () => {
     expect(byId.even.isEst[55785]).toBe(1);
     expect(OPT_PREF_ATK[30757] - OPT_PREF_ATK[30756]).toBe(OPT_ATK[30756]);
     expect(byId.even.prefAtk[30757] - byId.even.prefAtk[30756]).toBe(solveEven(30756).atk);
+
+    // Smooth upper concave hull envelope always bounds OPT_ATK from above
+    expect(OPT_ENVELOPE[0]).toBe(90);
+    expect(OPT_ENVELOPE[MAX_BUDGET]).toBe(OPT_ATK[MAX_BUDGET]);
+    for (let b = 0; b <= MAX_BUDGET; b += 17) {
+      expect(OPT_ENVELOPE[b]).toBeGreaterThanOrEqual(OPT_ATK[b]);
+      expect(OPT_ATK[b] / OPT_ENVELOPE[b]).toBeGreaterThanOrEqual(0.94);
+    }
   });
 
   test('HULL_PHASES ends at Lv. 80 / MAX_BUDGET', () => {

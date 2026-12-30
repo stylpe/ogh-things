@@ -88,13 +88,18 @@
 
   <section class="card">
     <div class="chart-head">
-      <span class="chart-title" id="chart-title">Total ATK vs. Pet Feed</span>
+      <span class="chart-title" id="chart-title">ATK vs. Smooth Ceiling (% of Envelope)</span>
       <div class="chart-controls">
-        <button type="button" id="btn-abs" class="active">Absolute</button>
-        <button type="button" id="btn-rel">Relative %</button>
+        <select id="chart-ymode" aria-label="Y-axis transform">
+          <option value="ceiling" selected>Smooth ceiling %</option>
+          <option value="eff">ATK / Feed</option>
+          <option value="rel">Relative %</option>
+          <option value="abs">Absolute ATK</option>
+        </select>
         <button type="button" id="btn-exact" class="active">Exact</button>
         <button type="button" id="btn-smooth">Smooth</button>
         <button type="button" id="btn-log">Log X</button>
+        <button type="button" id="btn-focus">Near budget</button>
         <button type="button" id="btn-full-range">Lv. 80 (est.)</button>
         <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
       </div>

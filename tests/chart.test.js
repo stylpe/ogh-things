@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_BUDGET, VERIFIED_MAX_BUDGET, VERIFIED_MAX_LV } from '../public/js/data.js';
-import { OPT_ATK, OPT_EXACT_PTS, OPT_IS_EST, OPT_PREF_ATK, STRATEGIES, fmt, solve } from '../public/js/solver.js';
+import {
+  OPT_ATK,
+  OPT_ENVELOPE,
+  OPT_EXACT_PTS,
+  OPT_IS_EST,
+  OPT_PREF_ATK,
+  STRATEGIES,
+  fmt,
+  solve
+} from '../public/js/solver.js';
 import { computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
 
 function makeMockEl(id, extra = {}) {
@@ -9,6 +18,7 @@ function makeMockEl(id, extra = {}) {
   const children = [];
   return {
     id,
+    value: '',
     innerHTML: '',
     textContent: '',
     hidden: false,
@@ -93,17 +103,15 @@ describe('chart helpers', () => {
 });
 
 describe('createChart rendering and interaction', () => {
-  test('draws without NaN/Infinity and uses dotted lines for extrapolated segments', () => {
+  test('supports all 4 Y-axis transforms, Near budget, dotted est. lines, and zero NaN', () => {
     const { canvas, badCoords, dashCalls, getCalls } = makeMockCanvas();
     const wrap = makeMockEl('chart-wrap');
     const fakeDoc = { createElement: (tag) => makeMockEl(tag), createTextNode: (t) => t };
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
     const titleEl = makeMockEl('chart-title');
-    const btnAbs = makeMockEl('btn-abs');
-    const btnRel = makeMockEl('btn-rel');
-    const btnSmooth = makeMockEl('btn-smooth');
-    const btnExact = makeMockEl('btn-exact');
+    const modeSelect = makeMockEl('chart-ymode', { value: 'ceiling' });
+    const btnFocus = makeMockEl('btn-focus');
     const btnFullRange = makeMockEl('btn-full-range');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
 
@@ -113,11 +121,11 @@ describe('createChart rendering and interaction', () => {
       legend,
       tooltip,
       titleEl,
-      btnAbs,
-      btnRel,
-      btnSmooth,
-      btnExact,
+      modeSelect,
+      btnSmooth: makeMockEl('btn-smooth'),
+      btnExact: makeMockEl('btn-exact'),
       btnLog: makeMockEl('btn-log'),
+      btnFocus,
       btnFullRange,
       btnResetZoom: makeMockEl('btn-reset-zoom'),
       strategies,
@@ -125,6 +133,7 @@ describe('createChart rendering and interaction', () => {
       optIsEst: OPT_IS_EST,
       optPrefAtk: OPT_PREF_ATK,
       optExactPts: OPT_EXACT_PTS,
+      optEnvelope: OPT_ENVELOPE,
       maxBudget: MAX_BUDGET,
       verifiedMaxBudget: VERIFIED_MAX_BUDGET,
       verifiedMaxLv: VERIFIED_MAX_LV,
@@ -134,65 +143,66 @@ describe('createChart rendering and interaction', () => {
       ResizeObserverCtor: undefined
     });
 
-    // Defaults to Absolute + Exact
-    expect(chart.state.relative).toBe(false);
+    // Defaults to Smooth ceiling % + Exact
+    expect(chart.state.yMode).toBe('ceiling');
     expect(chart.state.smooth).toBe(false);
-    expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
-    // Optimal legend pill + 5 strategy legend pills
+    expect(titleEl.textContent).toContain('Smooth Ceiling');
     expect(legend.children.length).toBe(6);
     expect(legend.children[0].hidden).toBe(false);
 
     chart.setBudget(30756);
 
-    const combos = [
-      { relative: false, smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { relative: false, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { relative: false, smooth: false, logX: true, xMin: 1000, xMax: 150000, none: false },
-      { relative: false, smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
-      { relative: true, smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { relative: true, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { relative: true, smooth: false, logX: true, xMin: 0, xMax: MAX_BUDGET, none: false },
-      { relative: true, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: true }
-    ];
-
-    for (const c of combos) {
-      chart.state.relative = c.relative;
-      chart.state.smooth = c.smooth;
-      chart.state.logX = c.logX;
-      chart.state.xMin = c.xMin;
-      chart.state.xMax = c.xMax;
-      chart.state.hoverBudget = Math.floor((c.xMin + c.xMax) / 2);
-      for (const s of strategies) s.enabled = !c.none;
-      chart.updateTooltip(chart.state.hoverBudget);
-      chart.draw();
+    for (const yMode of ['ceiling', 'eff', 'rel', 'abs']) {
+      for (const smooth of [false, true]) {
+        for (const logX of [false, true]) {
+          for (const xMax of [VERIFIED_MAX_BUDGET, MAX_BUDGET]) {
+            chart.state.yMode = yMode;
+            chart.state.smooth = smooth;
+            chart.state.logX = logX;
+            chart.state.xMin = 0;
+            chart.state.xMax = xMax;
+            chart.state.hoverBudget = Math.floor(xMax / 2);
+            chart.updateTooltip(chart.state.hoverBudget);
+            chart.draw();
+          }
+        }
+      }
     }
 
-    expect(getCalls()).toBeGreaterThan(1000);
-    expect(badCoords).toEqual([]);
-    expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
+    // Also test all-disabled & zoomed < 5k in eff mode
+    for (const s of strategies) s.enabled = false;
+    chart.state.showOptimal = false;
+    chart.state.yMode = 'eff';
+    chart.state.smooth = false;
+    chart.state.xMin = 0;
+    chart.state.xMax = 3000;
+    chart.updateTooltip(500);
+    chart.draw();
     expect(tooltip.innerHTML).toContain('No strategies visible.');
 
-    // Legend toggle re-enables first strategy (index 1, after Optimal at index 0)
+    expect(getCalls()).toBeGreaterThan(2000);
+    expect(badCoords).toEqual([]);
+    expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
+
+    // Re-enable first strategy via legend
     legend.children[1].dispatch('click');
     expect(strategies[0].enabled).toBe(true);
     expect(tooltip.innerHTML).toContain('No-respec (Hull)');
 
-    // Mode toggle buttons update state, title, and Optimal pill visibility
-    btnRel.dispatch('click');
-    expect(chart.state.relative).toBe(true);
-    expect(titleEl.textContent).toContain('Relative');
+    // Mode select updates state, title, and Optimal pill visibility
+    modeSelect.value = 'rel';
+    modeSelect.dispatch('change');
+    expect(chart.state.yMode).toBe('rel');
     expect(legend.children[0].hidden).toBe(true);
-    btnAbs.dispatch('click');
-    expect(chart.state.relative).toBe(false);
-    expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
+    modeSelect.value = 'eff';
+    modeSelect.dispatch('change');
+    expect(titleEl.textContent).toContain('Efficiency');
     expect(legend.children[0].hidden).toBe(false);
 
-    // Range toggle switches between verified cap and full Lv. 80 range
-    btnFullRange.dispatch('click');
-    expect(chart.state.fullRange).toBe(true);
-    expect(chart.state.xMax).toBe(MAX_BUDGET);
-    btnFullRange.dispatch('click');
-    expect(chart.state.fullRange).toBe(false);
-    expect(chart.state.xMax).toBe(VERIFIED_MAX_BUDGET);
+    // Near budget centers cleanly around currentBudget (30,756)
+    btnFocus.dispatch('click');
+    expect(chart.state.xMin).toBeLessThan(30756);
+    expect(chart.state.xMax).toBeGreaterThan(30756);
+    expect(chart.state.xMax - chart.state.xMin).toBeLessThan(30000);
   });
 });

@@ -237,6 +237,36 @@ export function solveSingleFor(levels, budget) {
   };
 }
 
+// Continuous piecewise-linear upper concave hull of Optimal (cost, atk).
+// Dividing by this smooth ceiling avoids the artificial downward cliffs of ATK / OPT(b).
+export function buildOptimalEnvelope(breakpoints, maxBudget) {
+  const hull = [];
+  for (const bp of breakpoints) {
+    const p = { x: bp.cost, y: bp.atk };
+    while (hull.length >= 2) {
+      const a = hull[hull.length - 2];
+      const b = hull[hull.length - 1];
+      if ((b.y - a.y) * (p.x - b.x) <= (p.y - b.y) * (b.x - a.x)) hull.pop();
+      else break;
+    }
+    hull.push(p);
+  }
+
+  const env = new Float64Array(maxBudget + 1);
+  let h = 0;
+  for (let b = 0; b <= maxBudget; b++) {
+    while (h + 1 < hull.length - 1 && hull[h + 1].x <= b) h++;
+    if (h + 1 >= hull.length) {
+      env[b] = hull[hull.length - 1].y;
+    } else {
+      const a = hull[h];
+      const c = hull[h + 1];
+      env[b] = a.y + (c.y - a.y) * ((b - a.x) / (c.x - a.x));
+    }
+  }
+  return env;
+}
+
 // Precompute exact per-budget optimum, prefix sums, and verified/estimated masks once
 // so legend averages, smoothing, and dotted extrapolated segments run in O(1) per sample.
 export function buildStrategyMetrics(
@@ -396,7 +426,8 @@ export function buildStrategyMetrics(
     return { ...s, evalAt, pref, prefAtk, avgPct, isEst, ownIsEst, exactPts, absExactPts };
   });
 
-  return { optAtk, optIsEst, optPrefAtk, optExactPts, strategies: enriched };
+  const optEnvelope = buildOptimalEnvelope(breakpoints, maxBudget);
+  return { optAtk, optIsEst, optPrefAtk, optExactPts, optEnvelope, strategies: enriched };
 }
 
 export const BREAKPOINTS = buildBreakpoints(LEVELS);
@@ -423,5 +454,6 @@ export const {
   optIsEst: OPT_IS_EST,
   optPrefAtk: OPT_PREF_ATK,
   optExactPts: OPT_EXACT_PTS,
+  optEnvelope: OPT_ENVELOPE,
   strategies: STRATEGIES
 } = buildStrategyMetrics(BREAKPOINTS, baseStrategies, MAX_BUDGET, VERIFIED_MAX_LV, LEVELS);
