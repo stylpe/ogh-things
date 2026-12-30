@@ -1,0 +1,11 @@
+// Using wrangler.jsonc instead of cf CLI 1.0's cloudflare.config.ts while
+// Bun lacks node:module.registerHooks (https://github.com/oven-sh/bun/issues/50349).
+// Migrate with `cf migrate` once Bun implements registerHooks or when running on Node 22.18+.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "oghpfo",
+  "compatibility_date": "2026-12-30",
+  "assets": {
+    "directory": "./public"
+  }
+}

@@ -1,0 +1,46 @@
+# Overgeared Hero — 3-Pet Feed Optimizer
+
+Zero-dependency static web app for finding the optimal (and zero-respec) feed split across 3 identical top-tier pets in **Overgeared Hero** (verified Lv. 1–56).
+
+## Project Layout
+
+```text
+public/
+  index.html         Semantic markup & UI
+  styles.css         Dark theme styles
+  js/
+    data.js          Verified Lv. 1–56 stat/cost curve (RAW, LEVELS, MAX_BUDGET)
+    solver.js        Pure solver, Pareto breakpoints, Hull/5k+2/Even/Single paths & metrics
+    chart.js         HiDPI <canvas> ATK % of Optimal chart & interactive controls
+    main.js          DOM wiring, localStorage persistence, table/chart sync
+scripts/
+  dev.js             Lightweight Bun.serve static dev server for ./public
+tests/
+  solver.test.js     Brute-force equivalence, breakpoints, strategies, synthetic curve
+  chart.test.js      Tick helpers & mock 2D canvas draw checks (no NaN/Infinity)
+  app.test.js        HTML ID parity, editorial checks, pet inputs, localStorage, lazy table
+wrangler.jsonc       Cloudflare Workers Static Assets config -> ./public
+```
+
+## Commands
+
+```powershell
+bun run dev          # Serve ./public locally on http://127.0.0.1:3000
+bun test             # Run bun:test unit, chart, and integration suites
+bun run cf:dev       # Preview via Cloudflare Wrangler locally
+bun run cf:dry-run   # Validate Workers Static Assets bundle without deploying
+bun run cf:deploy    # Deploy ./public to Cloudflare Workers
+bun run cf:whoami    # Check Cloudflare CLI auth status
+```
+
+## Game Mechanics & Extending Data
+
+- Resetting a pet to Lv. 1 refunds 100% of feed for free, so optimization is over `total = unspent + cumCost(pet1) + cumCost(pet2) + cumCost(pet3)`.
+- Exact 5:1 stat ratio: `HP = 5 * ATK` at every level. The in-game UI truncates HP to one decimal place starting at Lv. 37 (e.g., `10,350` displays as `10.3K`). Always derive HP as `ATK * 5`.
+- ATK/lv is constant in 5-level blocks and jumps at every `5k + 1` level. Upgrade cost increases linearly in 10-level blocks after Lv. 10.
+- To add verified levels (Lv. 57+), append `[atk, costToNextLevel]` pairs to `RAW` in `public/js/data.js`. Do **not** append extrapolated/unverified rows.
+- `localStorage` persists unspent feed (`ogh_pet_feed`) and pet levels (`ogh_pet_levels`).
+
+## Why `wrangler.jsonc` Instead of `cf` CLI 1.0 (`cloudflare.config.ts`)
+
+Both **Bun 1.4.4** and **Bun 1.5.0** report `typeof require('node:module').registerHooks === 'undefined'`. Cloudflare's `cf` CLI 1.0 relies on `node:module.registerHooks` to load `cloudflare.config.ts` (tracked in [oven-sh/bun#50349](https://github.com/oven-sh/bun/issues/50349)), and `D:\tools\bin\node.bat` currently delegates `node` to `bun`. Using `wrangler` with `wrangler.jsonc` deploys the exact same Workers Static Assets cleanly today and can be migrated with `cf migrate` once Bun implements `registerHooks` or when running under Node.js 22.18+.
