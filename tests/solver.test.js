@@ -13,6 +13,8 @@ import {
   EVEN_STEPS,
   HULL_PHASES,
   HULL_STEPS,
+  OPT_ATK,
+  OPT_PREF_ATK,
   STRATEGIES,
   buildBlock5k2Steps,
   buildBreakpoints,
@@ -203,6 +205,12 @@ describe('strategies and metrics', () => {
     expect(verAvg(byId.two)).toBeGreaterThan(verAvg(byId.single));
     expect(verAvg(byId.two)).toBeLessThan(verAvg(byId.even));
     expect(verAvg(byId.single)).toBeCloseTo(92.51, 1);
+
+    // At 55,785 feed, Even split is 50/50/50 (verified) while Optimal uses Lv. 57+ (estimated)
+    expect(byId.even.ownIsEst[55785]).toBe(0);
+    expect(byId.even.isEst[55785]).toBe(1);
+    expect(OPT_PREF_ATK[30757] - OPT_PREF_ATK[30756]).toBe(OPT_ATK[30756]);
+    expect(byId.even.prefAtk[30757] - byId.even.prefAtk[30756]).toBe(solveEven(30756).atk);
   });
 
   test('HULL_PHASES ends at Lv. 80 / MAX_BUDGET', () => {

@@ -239,18 +239,39 @@ export function buildStrategyMetrics(
 ) {
   const optAtk = new Int32Array(maxBudget + 1);
   const optIsEst = new Uint8Array(maxBudget + 1);
+  const optPrefAtk = new Float64Array(maxBudget + 2);
   let bpCursor = 0;
   for (let b = 0; b <= maxBudget; b++) {
     while (bpCursor + 1 < breakpoints.length && breakpoints[bpCursor + 1].cost <= b) bpCursor++;
     optAtk[b] = breakpoints[bpCursor].atk;
     optIsEst[b] = breakpoints[bpCursor].lvs[0] > verifiedMaxLv ? 1 : 0;
+    optPrefAtk[b + 1] = optPrefAtk[b] + optAtk[b];
   }
+
+  const optExactPts = breakpoints.map((bp) => {
+    const cost = bp.cost;
+    const atkAfter = bp.atk;
+    const isEstAfter = optIsEst[cost] === 1;
+    if (cost === 0) {
+      return { cost, atkBefore: atkAfter, atkAfter, isEstBefore: isEstAfter, isEstAfter };
+    }
+    return {
+      cost,
+      atkBefore: optAtk[cost - 1],
+      atkAfter,
+      isEstBefore: optIsEst[cost - 1] === 1,
+      isEstAfter
+    };
+  });
 
   const bpCostSet = new Set(breakpoints.map((bp) => bp.cost));
   const enriched = strategies.map((s) => {
     const pref = new Float64Array(maxBudget + 2);
+    const prefAtk = new Float64Array(maxBudget + 2);
     const isEst = new Uint8Array(maxBudget + 1);
-    const costSet = new Set(bpCostSet);
+    const ownIsEst = new Uint8Array(maxBudget + 1);
+    const relCostSet = new Set(bpCostSet);
+    const absCostSet = new Set([0]);
     let evalAt;
 
     if (s.kind === 'single') {
@@ -261,15 +282,20 @@ export function buildStrategyMetrics(
         if (p1 + 1 < levels.length && b >= levels[p1 + 1].cumCost) {
           p1++;
           p2 = 0;
-          costSet.add(b);
+          relCostSet.add(b);
+          absCostSet.add(b);
         }
         while (p2 + 1 <= p1 && b - levels[p1].cumCost >= levels[p2 + 1].cumCost) {
           p2++;
-          costSet.add(b);
+          relCostSet.add(b);
+          absCostSet.add(b);
         }
         const atk = levels[p1].atk + levels[p2].atk + levels[0].atk;
+        const selfEst = p1 + 1 > verifiedMaxLv ? 1 : 0;
         pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
-        isEst[b] = optIsEst[b] || (p1 + 1 > verifiedMaxLv ? 1 : 0);
+        prefAtk[b + 1] = prefAtk[b] + atk;
+        ownIsEst[b] = selfEst;
+        isEst[b] = optIsEst[b] || selfEst;
       }
     } else if (s.kind === 'two') {
       evalAt = (b) => solveTwoFor(levels, b);
@@ -283,31 +309,42 @@ export function buildStrategyMetrics(
           p1 = nextP1;
           p2 = nextP2;
           p3 = 0;
-          costSet.add(b);
+          relCostSet.add(b);
+          absCostSet.add(b);
         }
         const cost12 = levels[p1].cumCost + levels[p2].cumCost;
         while (p3 + 1 <= p2 && b - cost12 >= levels[p3 + 1].cumCost) {
           p3++;
-          costSet.add(b);
+          relCostSet.add(b);
+          absCostSet.add(b);
         }
         const atk = levels[p1].atk + levels[p2].atk + levels[p3].atk;
+        const selfEst = p1 + 1 > verifiedMaxLv ? 1 : 0;
         pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
-        isEst[b] = optIsEst[b] || (p1 + 1 > verifiedMaxLv ? 1 : 0);
+        prefAtk[b + 1] = prefAtk[b] + atk;
+        ownIsEst[b] = selfEst;
+        isEst[b] = optIsEst[b] || selfEst;
       }
     } else {
       evalAt = (b) => lookupStep(s.steps, b);
-      for (const st of s.steps) costSet.add(st.cost);
+      for (const st of s.steps) {
+        relCostSet.add(st.cost);
+        absCostSet.add(st.cost);
+      }
       let si = 0;
       for (let b = 0; b <= maxBudget; b++) {
         while (si + 1 < s.steps.length && s.steps[si + 1].cost <= b) si++;
         const st = s.steps[si];
+        const selfEst = st.lvs[0] > verifiedMaxLv ? 1 : 0;
         pref[b + 1] = pref[b] + (st.atk / optAtk[b]) * 100;
-        isEst[b] = optIsEst[b] || (st.lvs[0] > verifiedMaxLv ? 1 : 0);
+        prefAtk[b + 1] = prefAtk[b] + st.atk;
+        ownIsEst[b] = selfEst;
+        isEst[b] = optIsEst[b] || selfEst;
       }
     }
 
     const avgPct = pref[maxBudget + 1] / (maxBudget + 1);
-    const critCosts = [...costSet].sort((a, b) => a - b);
+    const critCosts = [...relCostSet].sort((a, b) => a - b);
     const exactPts = critCosts.map((cost) => {
       const rAfter = evalAt(cost);
       const pctAfter = (rAfter.atk / optAtk[cost]) * 100;
@@ -321,10 +358,26 @@ export function buildStrategyMetrics(
       return { cost, pctBefore, pctAfter, isEstBefore, isEstAfter };
     });
 
-    return { ...s, evalAt, pref, avgPct, isEst, exactPts };
+    const absCritCosts = [...absCostSet].sort((a, b) => a - b);
+    const absExactPts = absCritCosts.map((cost) => {
+      const atkAfter = evalAt(cost).atk;
+      const isEstAfter = ownIsEst[cost] === 1;
+      if (cost === 0) {
+        return { cost, atkBefore: atkAfter, atkAfter, isEstBefore: isEstAfter, isEstAfter };
+      }
+      return {
+        cost,
+        atkBefore: evalAt(cost - 1).atk,
+        atkAfter,
+        isEstBefore: ownIsEst[cost - 1] === 1,
+        isEstAfter
+      };
+    });
+
+    return { ...s, evalAt, pref, prefAtk, avgPct, isEst, ownIsEst, exactPts, absExactPts };
   });
 
-  return { optAtk, optIsEst, strategies: enriched };
+  return { optAtk, optIsEst, optPrefAtk, optExactPts, strategies: enriched };
 }
 
 export const BREAKPOINTS = buildBreakpoints(LEVELS);
@@ -349,5 +402,7 @@ const baseStrategies = [
 export const {
   optAtk: OPT_ATK,
   optIsEst: OPT_IS_EST,
+  optPrefAtk: OPT_PREF_ATK,
+  optExactPts: OPT_EXACT_PTS,
   strategies: STRATEGIES
 } = buildStrategyMetrics(BREAKPOINTS, baseStrategies, MAX_BUDGET, VERIFIED_MAX_LV, LEVELS);

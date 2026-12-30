@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_BUDGET, VERIFIED_MAX_BUDGET, VERIFIED_MAX_LV } from '../public/js/data.js';
-import { OPT_ATK, OPT_IS_EST, STRATEGIES, fmt, solve } from '../public/js/solver.js';
+import { OPT_ATK, OPT_EXACT_PTS, OPT_IS_EST, OPT_PREF_ATK, STRATEGIES, fmt, solve } from '../public/js/solver.js';
 import { computeNiceTicks, createChart, fmtFeedShort } from '../public/js/chart.js';
 
 function makeMockEl(id, extra = {}) {
@@ -99,6 +99,11 @@ describe('createChart rendering and interaction', () => {
     const fakeDoc = { createElement: (tag) => makeMockEl(tag), createTextNode: (t) => t };
     const legend = makeMockEl('chart-legend', { ownerDocument: fakeDoc });
     const tooltip = makeMockEl('chart-tooltip');
+    const titleEl = makeMockEl('chart-title');
+    const btnAbs = makeMockEl('btn-abs');
+    const btnRel = makeMockEl('btn-rel');
+    const btnSmooth = makeMockEl('btn-smooth');
+    const btnExact = makeMockEl('btn-exact');
     const btnFullRange = makeMockEl('btn-full-range');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
 
@@ -107,14 +112,19 @@ describe('createChart rendering and interaction', () => {
       wrap,
       legend,
       tooltip,
-      btnSmooth: makeMockEl('btn-smooth'),
-      btnExact: makeMockEl('btn-exact'),
+      titleEl,
+      btnAbs,
+      btnRel,
+      btnSmooth,
+      btnExact,
       btnLog: makeMockEl('btn-log'),
       btnFullRange,
       btnResetZoom: makeMockEl('btn-reset-zoom'),
       strategies,
       optAtk: OPT_ATK,
       optIsEst: OPT_IS_EST,
+      optPrefAtk: OPT_PREF_ATK,
+      optExactPts: OPT_EXACT_PTS,
       maxBudget: MAX_BUDGET,
       verifiedMaxBudget: VERIFIED_MAX_BUDGET,
       verifiedMaxLv: VERIFIED_MAX_LV,
@@ -124,21 +134,29 @@ describe('createChart rendering and interaction', () => {
       ResizeObserverCtor: undefined
     });
 
-    expect(legend.children.length).toBe(5);
+    // Defaults to Absolute + Exact
+    expect(chart.state.relative).toBe(false);
+    expect(chart.state.smooth).toBe(false);
+    expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
+    // Optimal legend pill + 5 strategy legend pills
+    expect(legend.children.length).toBe(6);
+    expect(legend.children[0].hidden).toBe(false);
+
     chart.setBudget(30756);
 
     const combos = [
-      { smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { smooth: true, logX: true, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { smooth: false, logX: true, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
-      { smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
-      { smooth: false, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
-      { smooth: false, logX: true, xMin: 1000, xMax: 150000, none: false },
-      { smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: true }
+      { relative: false, smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { relative: false, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { relative: false, smooth: false, logX: true, xMin: 1000, xMax: 150000, none: false },
+      { relative: false, smooth: true, logX: false, xMin: 0, xMax: MAX_BUDGET, none: false },
+      { relative: true, smooth: false, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { relative: true, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: false },
+      { relative: true, smooth: false, logX: true, xMin: 0, xMax: MAX_BUDGET, none: false },
+      { relative: true, smooth: true, logX: false, xMin: 0, xMax: VERIFIED_MAX_BUDGET, none: true }
     ];
 
     for (const c of combos) {
+      chart.state.relative = c.relative;
       chart.state.smooth = c.smooth;
       chart.state.logX = c.logX;
       chart.state.xMin = c.xMin;
@@ -154,10 +172,20 @@ describe('createChart rendering and interaction', () => {
     expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
     expect(tooltip.innerHTML).toContain('No strategies visible.');
 
-    // Legend toggle re-enables strategy and updates tooltip
-    legend.children[0].dispatch('click');
+    // Legend toggle re-enables first strategy (index 1, after Optimal at index 0)
+    legend.children[1].dispatch('click');
     expect(strategies[0].enabled).toBe(true);
     expect(tooltip.innerHTML).toContain('No-respec (Hull)');
+
+    // Mode toggle buttons update state, title, and Optimal pill visibility
+    btnRel.dispatch('click');
+    expect(chart.state.relative).toBe(true);
+    expect(titleEl.textContent).toContain('Relative');
+    expect(legend.children[0].hidden).toBe(true);
+    btnAbs.dispatch('click');
+    expect(chart.state.relative).toBe(false);
+    expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
+    expect(legend.children[0].hidden).toBe(false);
 
     // Range toggle switches between verified cap and full Lv. 80 range
     btnFullRange.dispatch('click');

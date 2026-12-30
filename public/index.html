@@ -88,10 +88,12 @@
 
   <section class="card">
     <div class="chart-head">
-      <span class="chart-title">ATK Relative to Optimal (% of Optimal vs. Pet Feed)</span>
+      <span class="chart-title" id="chart-title">Total ATK vs. Pet Feed</span>
       <div class="chart-controls">
-        <button type="button" id="btn-smooth" class="active">Smooth</button>
-        <button type="button" id="btn-exact">Exact</button>
+        <button type="button" id="btn-abs" class="active">Absolute</button>
+        <button type="button" id="btn-rel">Relative %</button>
+        <button type="button" id="btn-exact" class="active">Exact</button>
+        <button type="button" id="btn-smooth">Smooth</button>
         <button type="button" id="btn-log">Log X</button>
         <button type="button" id="btn-full-range">Lv. 80 (est.)</button>
         <button type="button" id="btn-reset-zoom" hidden>Reset zoom</button>
