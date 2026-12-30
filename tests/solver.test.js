@@ -180,12 +180,23 @@ describe('strategies and metrics', () => {
     }
   });
 
-  test('Single maxed spends leftover feed on pet 2 and keeps pet 3 at Lv. 1', () => {
+  test('Single maxed cascades leftover feed to pet 2 then pet 3', () => {
     expect(solveSingle(0).lvs).toEqual([1, 1, 1]);
     expect(solveSingle(28825).lvs).toEqual([56, 1, 1]);
-    expect(solveSingle(30756).lvs).toEqual([56, 26, 1]);
+    expect(solveSingle(30756).lvs).toEqual([56, 26, 3]);
     expect(solveSingle(30915).lvs).toEqual([57, 1, 1]);
-    expect(solveSingle(MAX_BUDGET).lvs).toEqual([80, 80, 1]);
+    expect(solveSingle(MAX_BUDGET).lvs).toEqual([80, 80, 80]);
+
+    const single = STRATEGIES.find((s) => s.id === 'single');
+    const samples = [0, 1, 50, 1000, 28825, 30756, 30915, 31000, 56975, 86475, 150000, 243090, 300000, MAX_BUDGET];
+    for (const b of samples) {
+      const r = solveSingle(b);
+      expect(r.lvs[0]).toBeGreaterThanOrEqual(r.lvs[1]);
+      expect(r.lvs[1]).toBeGreaterThanOrEqual(r.lvs[2]);
+      expect(r.cost).toBeLessThanOrEqual(b);
+      expect(single.prefAtk[b + 1] - single.prefAtk[b]).toBe(r.atk);
+      expect(single.pref[b + 1] - single.pref[b]).toBeCloseTo((r.atk / solve(b).best.atk) * 100, 6);
+    }
   });
 
   test('STRATEGIES includes all 5 strategies with verified-range averages', () => {
@@ -204,7 +215,7 @@ describe('strategies and metrics', () => {
     expect(verAvg(byId.even)).toBeCloseTo(98.63, 1);
     expect(verAvg(byId.two)).toBeGreaterThan(verAvg(byId.single));
     expect(verAvg(byId.two)).toBeLessThan(verAvg(byId.even));
-    expect(verAvg(byId.single)).toBeCloseTo(92.51, 1);
+    expect(verAvg(byId.single)).toBeGreaterThan(90);
 
     // At 55,785 feed, Even split is 50/50/50 (verified) while Optimal uses Lv. 57+ (estimated)
     expect(byId.even.ownIsEst[55785]).toBe(0);

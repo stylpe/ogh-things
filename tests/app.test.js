@@ -165,7 +165,7 @@ describe('app integration', () => {
     expect(cmpBody.children.length).toBe(6);
     expect(cmpBody.innerHTML).toContain('Two maxed');
     expect(cmpBody.innerHTML).toContain('48 / 47 / 9');
-    expect(cmpBody.innerHTML).toContain('56 / 26 / 1');
+    expect(cmpBody.innerHTML).toContain('56 / 26 / 3');
   });
 
   test('est-box stays hidden at 10,000 and appears when Single maxed or Optimal uses Lv. 57+', () => {
@@ -181,7 +181,7 @@ describe('app integration', () => {
     elements.get('feed').value = '31000';
     render();
     expect(elements.get('est-box').hidden).toBe(false);
-    expect(elements.get('cmp-body').innerHTML).toContain('57 / 9 / 1');
+    expect(elements.get('cmp-body').innerHTML).toContain('57 / 9 / 5');
 
     elements.get('feed').value = '100000';
     render();

@@ -40,7 +40,7 @@ bun run cf:whoami    # Check Cloudflare CLI auth status
 - Resetting a pet to Lv. 1 refunds 100% of feed for free, so optimization is over `total = unspent + cumCost(pet1) + cumCost(pet2) + cumCost(pet3)`.
 - Exact 5:1 stat ratio: `HP = 5 * ATK` at every level. The in-game UI truncates HP to one decimal place starting at Lv. 37 (e.g., `10,350` displays as `10.3K`). Always derive HP as `ATK * 5`.
 - ATK/lv is constant in 5-level blocks and jumps at every `5k + 1` level. Upgrade cost increases linearly in 10-level blocks after Lv. 10.
-- Compared strategies include **Optimal**, **No-respec (Hull)**, **No-respec (5k+2)**, **Even split**, **Two maxed** (Pets 1 & 2 even, leftover on Pet 3), and **Single maxed** (max Pet 1, spend leftover on Pet 2, Pet 3 stays Lv. 1).
+- Compared strategies include **Optimal**, **No-respec (Hull)**, **No-respec (5k+2)**, **Even split**, **Two maxed** (Pets 1 & 2 even, leftover on Pet 3), and **Single maxed** (max Pet 1, then Pet 2, then Pet 3).
 - **Verified vs. Extrapolated data:** `RAW` in `public/js/data.js` contains only verified Lv. 1–56 captures. `extrapolateRaw()` extends Lv. 57–80 dynamically (exact quadratic 10-level cost slope; power-law efficiency decay on 10-level ATK jumps anchored at Lv. 56). Values using Lv. 57–80 are tagged `est.` in tables/tooltips, trigger a warning banner, and render as **dotted lines** on the plot.
 - To add verified levels (Lv. 57+), append `[atk, costToNextLevel]` pairs to `RAW` in `public/js/data.js`. Do **not** append extrapolated/unverified rows to `RAW`.
 - `localStorage` persists unspent feed (`ogh_pet_feed`) and pet levels (`ogh_pet_levels`).

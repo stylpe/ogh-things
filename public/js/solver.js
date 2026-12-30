@@ -202,7 +202,7 @@ export function solveTwoFor(levels, budget) {
   };
 }
 
-// Max pet 1 first, then spend leftover feed on pet 2 (pet 3 stays Lv. 1).
+// Max pet 1 first, then pet 2, then pet 3 with any remaining feed (p1 >= p2 >= p3).
 export function solveSingleFor(levels, budget) {
   let lo = 0;
   let hi = levels.length - 1;
@@ -212,19 +212,28 @@ export function solveSingleFor(levels, budget) {
     else hi = mid - 1;
   }
   const p1 = lo;
-  const rem = budget - levels[p1].cumCost;
+  const rem1 = budget - levels[p1].cumCost;
   lo = 0;
   hi = p1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (levels[mid].cumCost <= rem) lo = mid;
+    if (levels[mid].cumCost <= rem1) lo = mid;
     else hi = mid - 1;
   }
   const p2 = lo;
+  const rem2 = rem1 - levels[p2].cumCost;
+  lo = 0;
+  hi = p2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (levels[mid].cumCost <= rem2) lo = mid;
+    else hi = mid - 1;
+  }
+  const p3 = lo;
   return {
-    atk: levels[p1].atk + levels[p2].atk + levels[0].atk,
-    cost: levels[p1].cumCost + levels[p2].cumCost,
-    lvs: [p1 + 1, p2 + 1, 1]
+    atk: levels[p1].atk + levels[p2].atk + levels[p3].atk,
+    cost: levels[p1].cumCost + levels[p2].cumCost + levels[p3].cumCost,
+    lvs: [p1 + 1, p2 + 1, p3 + 1]
   };
 }
 
@@ -278,19 +287,29 @@ export function buildStrategyMetrics(
       evalAt = (b) => solveSingleFor(levels, b);
       let p1 = 0;
       let p2 = 0;
+      let p3 = 0;
       for (let b = 0; b <= maxBudget; b++) {
         if (p1 + 1 < levels.length && b >= levels[p1 + 1].cumCost) {
           p1++;
           p2 = 0;
+          p3 = 0;
           relCostSet.add(b);
           absCostSet.add(b);
         }
-        while (p2 + 1 <= p1 && b - levels[p1].cumCost >= levels[p2 + 1].cumCost) {
+        const rem1 = b - levels[p1].cumCost;
+        while (p2 + 1 <= p1 && rem1 >= levels[p2 + 1].cumCost) {
           p2++;
+          p3 = 0;
           relCostSet.add(b);
           absCostSet.add(b);
         }
-        const atk = levels[p1].atk + levels[p2].atk + levels[0].atk;
+        const rem2 = rem1 - levels[p2].cumCost;
+        while (p3 + 1 <= p2 && rem2 >= levels[p3 + 1].cumCost) {
+          p3++;
+          relCostSet.add(b);
+          absCostSet.add(b);
+        }
+        const atk = levels[p1].atk + levels[p2].atk + levels[p3].atk;
         const selfEst = p1 + 1 > verifiedMaxLv ? 1 : 0;
         pref[b + 1] = pref[b] + (atk / optAtk[b]) * 100;
         prefAtk[b + 1] = prefAtk[b] + atk;
