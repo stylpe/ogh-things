@@ -41,7 +41,7 @@ bun run cf:whoami    # Check Cloudflare CLI auth status
 Configured in `wrangler.jsonc` as a pure static-assets Worker (no `main` backend script):
 
 - **Production:** `https://ogh.supermikal.no` (`custom_domain: true`).
-- **Branch previews:** `workers_dev: false` disables the duplicate production `workers.dev` mirror, while `preview_urls: true` enables `<branch>-oghpfo.<subdomain>.workers.dev` preview URLs.
+- **Branch previews:** `workers_dev: false` disables the duplicate production `workers.dev` mirror, while `preview_urls: true` enables `<branch>-ogh-things.<subdomain>.workers.dev` preview URLs.
 - **Recommended Workers Builds (GitHub) settings:**
   - Build command: `bun test`
   - Deploy command (`main`): `npx wrangler deploy`

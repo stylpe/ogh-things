@@ -3,7 +3,7 @@
 // Migrate with `cf migrate` once Bun implements registerHooks or when running on Node 22.18+.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "oghpfo",
+  "name": "ogh-things",
   "compatibility_date": "2026-12-30",
   "workers_dev": false,
   "preview_urls": true,

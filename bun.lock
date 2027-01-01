@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "oghpfo",
+      "name": "ogh-things",
       "devDependencies": {
         "wrangler": "^4.177.0",
       },
