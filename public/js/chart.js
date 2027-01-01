@@ -60,7 +60,7 @@ function niceStep(span, targetTicks = 5) {
   return mult <= 1 ? pow : mult <= 2 ? 2 * pow : mult <= 5 ? 5 * pow : 10 * pow;
 }
 
-function strokeSegmented(ctx, pts, yToPx) {
+function strokeSegmented(ctx, pts, yToPx, skipVerticals = false) {
   if (pts.length === 0) return;
   let segStart = 0;
   while (segStart < pts.length - 1) {
@@ -71,7 +71,11 @@ function strokeSegmented(ctx, pts, yToPx) {
     ctx.beginPath();
     ctx.moveTo(pts[segStart][0], yToPx(pts[segStart][1]));
     for (let i = segStart + 1; i <= segEnd; i++) {
-      ctx.lineTo(pts[i][0], yToPx(pts[i][1]));
+      if (skipVerticals && Math.abs(pts[i][0] - pts[i - 1][0]) < 1e-6) {
+        ctx.moveTo(pts[i][0], yToPx(pts[i][1]));
+      } else {
+        ctx.lineTo(pts[i][0], yToPx(pts[i][1]));
+      }
     }
     ctx.stroke();
     segStart = segEnd;
@@ -159,6 +163,8 @@ export function createChart({
   btnExact,
   btnLog,
   btnOffset,
+  btnThick,
+  btnNoVert,
   btnFocus,
   btnFullRange,
   btnResetZoom,
@@ -183,6 +189,8 @@ export function createChart({
     smooth: false,
     logX: true,
     offsetLines: true,
+    thickLines: false,
+    hideVerticals: false,
     fullRange: false,
     showOptimal: true,
     xMin: 0,
@@ -271,6 +279,8 @@ export function createChart({
     btnExact.classList.toggle('active', !state.smooth);
     btnLog.classList.toggle('active', state.logX);
     if (btnOffset) btnOffset.classList.toggle('active', state.offsetLines);
+    if (btnThick) btnThick.classList.toggle('active', state.thickLines);
+    if (btnNoVert) btnNoVert.classList.toggle('active', state.hideVerticals);
     if (btnFullRange) btnFullRange.classList.toggle('active', state.fullRange);
     if (btnFocus) {
       const [fa, fb] = getFocusBounds();
@@ -615,7 +625,7 @@ export function createChart({
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.lineJoin = 'round';
-      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy);
+      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy, state.hideVerticals && !state.smooth);
     }
     ctx.restore();
 
@@ -778,7 +788,7 @@ export function createChart({
       seriesData.push({ color: s.color, alpha: isH2H ? 0.7 : 0.5, pts });
     }
 
-    const lineW = state.smooth ? 2 : 1.5;
+    const lineW = state.thickLines ? (state.smooth ? 3.5 : 3) : (state.smooth ? 2 : 1.5);
     const offsetStep = state.offsetLines ? lineW + 1.5 : 0;
     const maxOffset = offsetStep * Math.max(0, seriesData.length - 1);
     const innerPlotH = Math.max(1, plotH - maxOffset);
@@ -1042,7 +1052,7 @@ export function createChart({
       ctx.strokeStyle = color;
       ctx.lineWidth = lineW;
       ctx.lineJoin = 'round';
-      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy);
+      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy, state.hideVerticals && !state.smooth);
     }
 
     // Hover crosshair and exact dots (clipped so eff spikes above yMax don't bleed out)
@@ -1180,6 +1190,18 @@ export function createChart({
   if (btnOffset) {
     btnOffset.addEventListener('click', () => {
       state.offsetLines = !state.offsetLines;
+      draw();
+    });
+  }
+  if (btnThick) {
+    btnThick.addEventListener('click', () => {
+      state.thickLines = !state.thickLines;
+      draw();
+    });
+  }
+  if (btnNoVert) {
+    btnNoVert.addEventListener('click', () => {
+      state.hideVerticals = !state.hideVerticals;
       draw();
     });
   }

@@ -446,11 +446,11 @@ export const solveTwo = (budget) => solveTwoFor(LEVELS, budget);
 export const solveSingle = (budget) => solveSingleFor(LEVELS, budget);
 
 const baseStrategies = [
-  { id: 'hull', name: 'No-respec (Hull)', color: '#4ade80', steps: HULL_STEPS, enabled: true },
-  { id: 'b5k2', name: 'No-respec (5x+2)', color: '#6ea8fe', steps: BLOCK5K2_STEPS, enabled: true },
-  { id: 'even', name: 'Even split', color: '#fbbf24', steps: EVEN_STEPS, enabled: true },
-  { id: 'two', name: 'Two maxed', color: '#c084fc', kind: 'two', enabled: false },
-  { id: 'single', name: 'Single maxed', color: '#f87171', kind: 'single', enabled: false }
+  { id: 'hull', name: 'No-respec (Hull)', color: '#34d399', steps: HULL_STEPS, enabled: true },
+  { id: 'b5k2', name: 'No-respec (5x+2)', color: '#38bdf8', steps: BLOCK5K2_STEPS, enabled: true },
+  { id: 'even', name: 'Even split', color: '#fb923c', steps: EVEN_STEPS, enabled: true },
+  { id: 'two', name: 'Two maxed', color: '#e879f9', kind: 'two', enabled: false },
+  { id: 'single', name: 'Single maxed', color: '#fb7185', kind: 'single', enabled: false }
 ];
 
 export const {

@@ -56,6 +56,7 @@ function makeMockCanvas(label = 'main') {
   const outOfBounds = [];
   const texts = [];
   const arcs = [];
+  let lineToCount = 0;
   let clipBox = null;
   let lastRect = null;
   let currentMode = '';
@@ -78,7 +79,7 @@ function makeMockCanvas(label = 'main') {
     beginPath: () => { calls++; },
     closePath: () => { calls++; },
     moveTo: (x, y) => { calls++; check('moveTo', x, y); checkClipY(y); },
-    lineTo: (x, y) => { calls++; check('lineTo', x, y); checkClipY(y); },
+    lineTo: (x, y) => { calls++; lineToCount++; check('lineTo', x, y); checkClipY(y); },
     stroke: () => { calls++; },
     fill: () => { calls++; },
     rect: (x, y, w, h) => { calls++; check('rect', x, y, w, h); lastRect = { x, y, w, h }; },
@@ -104,7 +105,9 @@ function makeMockCanvas(label = 'main') {
     texts,
     arcs,
     setMode: (m) => { currentMode = m; },
-    getCalls: () => calls
+    getCalls: () => calls,
+    getLineToCount: () => lineToCount,
+    resetLineToCount: () => { lineToCount = 0; }
   };
 }
 
@@ -202,6 +205,8 @@ describe('createChart rendering and interaction', () => {
     const modeSelect = makeMockEl('chart-ymode', { value: 'abs' });
     const btnFocus = makeMockEl('btn-focus');
     const btnOffset = makeMockEl('btn-offset');
+    const btnThick = makeMockEl('btn-thick');
+    const btnNoVert = makeMockEl('btn-no-vert');
     const btnFullRange = makeMockEl('btn-full-range');
     const btnResetZoom = makeMockEl('btn-reset-zoom');
     const strategies = STRATEGIES.map((s) => ({ ...s }));
@@ -220,6 +225,8 @@ describe('createChart rendering and interaction', () => {
       btnExact: makeMockEl('btn-exact'),
       btnLog: makeMockEl('btn-log'),
       btnOffset,
+      btnThick,
+      btnNoVert,
       btnFocus,
       btnFullRange,
       btnResetZoom,
@@ -245,6 +252,8 @@ describe('createChart rendering and interaction', () => {
     expect(chart.state.logX).toBe(true);
     expect(chart.state.offsetLines).toBe(true);
     expect(btnOffset.classList.contains('active')).toBe(true);
+    expect(chart.state.thickLines).toBe(false);
+    expect(chart.state.hideVerticals).toBe(false);
     expect(titleEl.textContent).toBe('Total ATK vs. Pet Feed');
     expect(legend.children.length).toBe(6);
     expect(legend.children[0].hidden).toBe(false);
@@ -387,6 +396,52 @@ describe('createChart rendering and interaction', () => {
     btnOffset.dispatch('click');
     expect(chart.state.offsetLines).toBe(true);
     expect(btnOffset.classList.contains('active')).toBe(true);
+
+    // Verify Thick widens stroke to 3px and offset spacing to 4.5px (3px + 1.5px gap)
+    btnThick.dispatch('click');
+    expect(chart.state.thickLines).toBe(true);
+    expect(btnThick.classList.contains('active')).toBe(true);
+    main.arcs.length = 0;
+    main.setMode('thick/on');
+    mini.setMode('thick/on');
+    chart.draw();
+    expect(main.arcs.length).toBe(4);
+    expect(main.arcs[1].y - main.arcs[0].y).toBeCloseTo(4.5, 5);
+    expect(main.arcs[2].y - main.arcs[1].y).toBeCloseTo(4.5, 5);
+    expect(badCoords).toEqual([]);
+    expect(mini.badCoords).toEqual([]);
+    expect(main.outOfBounds).toEqual([]);
+    expect(mini.outOfBounds).toEqual([]);
+    btnThick.dispatch('click');
+    expect(chart.state.thickLines).toBe(false);
+
+    // Verify No verticals skips vertical step risers in Exact mode (fewer lineTo calls)
+    chart.state.yMode = 'rel';
+    chart.state.smooth = false;
+    chart.state.xMin = 1100;
+    chart.state.xMax = 2100;
+    main.resetLineToCount();
+    main.setMode('vert/on');
+    mini.setMode('vert/on');
+    chart.draw();
+    const withVert = main.getLineToCount();
+
+    btnNoVert.dispatch('click');
+    expect(chart.state.hideVerticals).toBe(true);
+    expect(btnNoVert.classList.contains('active')).toBe(true);
+    main.resetLineToCount();
+    main.setMode('vert/off');
+    mini.setMode('vert/off');
+    chart.draw();
+    const withoutVert = main.getLineToCount();
+    expect(withoutVert).toBeLessThan(withVert);
+    expect(badCoords).toEqual([]);
+    expect(mini.badCoords).toEqual([]);
+    expect(main.outOfBounds).toEqual([]);
+    expect(mini.outOfBounds).toEqual([]);
+    btnNoVert.dispatch('click');
+    expect(chart.state.hideVerticals).toBe(false);
+
     strategies[0].enabled = false;
     chart.state.showOptimal = false;
 
