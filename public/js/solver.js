@@ -108,17 +108,18 @@ export function buildHullData(levels = LEVELS) {
     }
 
     const endStep = steps[steps.length - 1];
-    const mode = isEvenStep ? 'Even by 1' : '1 pet at a time';
-    if (isEvenStep && phases.length > 0 && phases[phases.length - 1].mode === 'Even by 1') {
+    if (isEvenStep && phases.length > 0 && phases[phases.length - 1].even) {
       const last = phases[phases.length - 1];
       last.endLv = target + 1;
+      last.mode = 'Evenly (+1 at a time)';
       last.endCost = endStep.cost;
       last.endAtk = endStep.atk;
     } else {
       phases.push({
         startLv: prevLv + 1,
         endLv: target + 1,
-        mode,
+        even: isEvenStep,
+        mode: isEvenStep ? '+1 each' : `1 pet at a time (+${target - prevLv})`,
         startCost,
         endCost: endStep.cost,
         endAtk: endStep.atk

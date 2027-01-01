@@ -38,7 +38,6 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     return `<tr>
       <td class="mono">Lv. ${p.startLv} → ${p.endLv}${estTag(est)}</td>
       <td class="muted">${p.mode}</td>
-      <td class="mono">${p.endLv} / ${p.endLv} / ${p.endLv}</td>
       <td class="mono">${fmt(p.endCost)}</td>
       <td class="mono">${fmt(p.endAtk)}</td>
     </tr>`;
