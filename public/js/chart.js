@@ -545,7 +545,7 @@ export function createChart({
       series.push({ color: s.color, alpha: isH2H ? 0.55 : 0.35, width: 1, fill: false, pts });
     }
 
-    const offsetStep = state.offsetLines ? 1 : 0;
+    const offsetStep = state.offsetLines ? 1.5 : 0;
     const maxOffset = offsetStep * Math.max(0, series.length - 1);
     const innerPlotH = Math.max(1, plotH - maxOffset);
 
@@ -779,7 +779,7 @@ export function createChart({
     }
 
     const lineW = state.smooth ? 2 : 1.5;
-    const offsetStep = state.offsetLines ? lineW : 0;
+    const offsetStep = state.offsetLines ? lineW + 1.5 : 0;
     const maxOffset = offsetStep * Math.max(0, seriesData.length - 1);
     const innerPlotH = Math.max(1, plotH - maxOffset);
 

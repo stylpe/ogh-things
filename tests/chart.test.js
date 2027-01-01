@@ -352,7 +352,7 @@ describe('createChart rendering and interaction', () => {
     expect(mini.outOfBounds).toEqual([]);
     expect(dashCalls.some((p) => Array.isArray(p) && p[0] === 3 && p[1] === 4)).toBe(true);
 
-    // Verify Offset separates tied lines by line thickness (1.5px) at b = 10,000, and toggle disables it
+    // Verify Offset separates tied lines by lineW + 1.5px gap (3px) at b = 10,000, and toggle disables it
     chart.state.showOptimal = true;
     strategies[0].enabled = true;
     strategies[1].enabled = true;
@@ -367,8 +367,8 @@ describe('createChart rendering and interaction', () => {
     mini.setMode('offset/on');
     chart.draw();
     expect(main.arcs.length).toBe(4);
-    expect(main.arcs[1].y - main.arcs[0].y).toBeCloseTo(1.5, 5);
-    expect(main.arcs[2].y - main.arcs[1].y).toBeCloseTo(1.5, 5);
+    expect(main.arcs[1].y - main.arcs[0].y).toBeCloseTo(3, 5);
+    expect(main.arcs[2].y - main.arcs[1].y).toBeCloseTo(3, 5);
 
     btnOffset.dispatch('click');
     expect(chart.state.offsetLines).toBe(false);
