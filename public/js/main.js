@@ -28,6 +28,7 @@ export function readPetLevel(rawValue, maxLevel = LEVELS.length) {
 }
 
 const estTag = (isEst) => (isEst ? '<span class="est-tag">est.</span>' : '');
+const evenTag = (isEven) => (isEven ? '<span class="even-tag">even</span>' : '');
 
 export function initApp(doc = document, storage = localStorage, win = window) {
   const hullBody = doc.getElementById('hull-body');
@@ -36,8 +37,7 @@ export function initApp(doc = document, storage = localStorage, win = window) {
   hullBody.innerHTML = HULL_PHASES.map((p) => {
     const est = p.endLv > VERIFIED_MAX_LV;
     return `<tr>
-      <td class="mono">Lv. ${p.startLv} → ${p.endLv}${estTag(est)}</td>
-      <td class="muted">${p.mode}</td>
+      <td class="mono">Lv. ${p.startLv} → ${p.endLv}${evenTag(p.evenStretch)}${estTag(est)}</td>
       <td class="mono">${fmt(p.endCost)}</td>
       <td class="mono">${fmt(p.endAtk)}</td>
     </tr>`;

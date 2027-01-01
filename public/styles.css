@@ -426,16 +426,23 @@ label.icon-label {
 .site-footer a:hover {
   text-decoration: underline;
 }
-.est-tag {
+.est-tag,
+.even-tag {
   display: inline-block;
   margin-left: 5px;
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 0.7rem;
   font-weight: 600;
+  vertical-align: 1px;
+}
+.est-tag {
   color: var(--warn);
   background: rgba(251, 191, 36, 0.14);
-  vertical-align: 1px;
+}
+.even-tag {
+  color: var(--accent);
+  background: rgba(110, 168, 254, 0.14);
 }
 .dash-sample {
   display: inline-block;

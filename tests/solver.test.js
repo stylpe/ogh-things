@@ -236,13 +236,13 @@ describe('strategies and metrics', () => {
     }
   });
 
-  test('HULL_PHASES ends at Lv. 80 / MAX_BUDGET with clear phase labels', () => {
+  test('HULL_PHASES ends at Lv. 80 / MAX_BUDGET and flags even stretches', () => {
     const last = HULL_PHASES[HULL_PHASES.length - 1];
     expect(last.endLv).toBe(80);
     expect(last.endCost).toBe(MAX_BUDGET);
-    expect(HULL_PHASES.find((p) => p.startLv === 1 && p.endLv === 4)?.mode).toBe('Evenly (+1 at a time)');
-    expect(HULL_PHASES.find((p) => p.startLv === 22 && p.endLv === 23)?.mode).toBe('+1 each');
-    expect(HULL_PHASES.find((p) => p.startLv === 12 && p.endLv === 22)?.mode).toBe('1 pet at a time (+10)');
+    expect(
+      HULL_PHASES.filter((p) => p.evenStretch).map((p) => `${p.startLv}-${p.endLv}`)
+    ).toEqual(['1-4', '6-9', '77-80']);
   });
 
   test('pure functions operate on a synthetic 8-level curve without hardcoded caps', () => {
