@@ -169,8 +169,6 @@ describe('app integration', () => {
     expect(chart.state.yMode).toBe('abs');
     expect(chart.state.smooth).toBe(false);
     expect(chart.state.logX).toBe(true);
-    expect(chart.state.offsetLines).toBe(true);
-    expect(elements.get('btn-offset').classList.contains('active')).toBe(true);
     expect(chart.state.xMin).toBe(8000);
     expect(chart.state.xMax).toBe(12000);
     expect(elements.get('chart-range').textContent).toBe('8,000 – 12,000 feed');

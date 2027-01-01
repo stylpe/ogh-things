@@ -73,8 +73,6 @@ export function initApp(doc = document, storage = localStorage, win = window) {
     btnSmooth: doc.getElementById('btn-smooth'),
     btnExact: doc.getElementById('btn-exact'),
     btnLog: doc.getElementById('btn-log'),
-    btnOffset: doc.getElementById('btn-offset'),
-    btnThick: doc.getElementById('btn-thick'),
     btnNoVert: doc.getElementById('btn-no-vert'),
     btnFocus: doc.getElementById('btn-focus'),
     btnFullRange: doc.getElementById('btn-full-range'),

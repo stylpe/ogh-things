@@ -162,8 +162,6 @@ export function createChart({
   btnSmooth,
   btnExact,
   btnLog,
-  btnOffset,
-  btnThick,
   btnNoVert,
   btnFocus,
   btnFullRange,
@@ -188,8 +186,6 @@ export function createChart({
     yMode: 'abs',
     smooth: false,
     logX: true,
-    offsetLines: true,
-    thickLines: false,
     hideVerticals: false,
     fullRange: false,
     showOptimal: true,
@@ -278,8 +274,6 @@ export function createChart({
     btnSmooth.classList.toggle('active', state.smooth);
     btnExact.classList.toggle('active', !state.smooth);
     btnLog.classList.toggle('active', state.logX);
-    if (btnOffset) btnOffset.classList.toggle('active', state.offsetLines);
-    if (btnThick) btnThick.classList.toggle('active', state.thickLines);
     if (btnNoVert) btnNoVert.classList.toggle('active', state.hideVerticals);
     if (btnFullRange) btnFullRange.classList.toggle('active', state.fullRange);
     if (btnFocus) {
@@ -555,10 +549,6 @@ export function createChart({
       series.push({ color: s.color, alpha: isH2H ? 0.55 : 0.35, width: 1, fill: false, pts });
     }
 
-    const offsetStep = state.offsetLines ? 1.5 : 0;
-    const maxOffset = offsetStep * Math.max(0, series.length - 1);
-    const innerPlotH = Math.max(1, plotH - maxOffset);
-
     let yMin;
     let yMax;
     let miniLogY = false;
@@ -566,11 +556,11 @@ export function createChart({
     if (mode === 'rank') {
       const yTop = 0.75;
       const yBot = Math.max(2, enabled.length) + 0.25;
-      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * innerPlotH;
+      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * plotH;
     } else if (mode === 'lead') {
       yMin = -6;
       yMax = 106;
-      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * innerPlotH;
+      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
     } else if (mode === 'ceiling' || mode === 'rel') {
       const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
       yMin = Number.isFinite(minY) ? Math.max(0, minY - 2) : 85;
@@ -598,9 +588,9 @@ export function createChart({
         ? (y) => {
             const lMin = Math.log(yMin);
             const lMax = Math.log(yMax);
-            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * innerPlotH;
+            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
           }
-        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * innerPlotH;
+        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
     }
 
     ctx.save();
@@ -608,24 +598,22 @@ export function createChart({
     ctx.rect(pad.left, pad.top, plotW, plotH);
     ctx.clip();
 
-    for (let i = 0; i < series.length; i++) {
-      const { color, alpha, width, fill, pts } = series[i];
+    for (const { color, alpha, width, fill, pts } of series) {
       if (pts.length === 0) continue;
-      const dy = i * offsetStep;
       if (fill) {
         ctx.fillStyle = 'rgba(230, 232, 238, 0.08)';
         ctx.beginPath();
         ctx.moveTo(pts[0][0], pad.top + plotH);
-        for (const p of pts) ctx.lineTo(p[0], yToPx(p[1]) + dy);
+        for (const p of pts) ctx.lineTo(p[0], yToPx(p[1]));
         ctx.lineTo(pts[pts.length - 1][0], pad.top + plotH);
         ctx.closePath();
         ctx.fill();
       }
-      ctx.globalAlpha = state.offsetLines ? 0.9 : alpha;
+      ctx.globalAlpha = alpha;
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.lineJoin = 'round';
-      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy, state.hideVerticals && !state.smooth);
+      strokeSegmented(ctx, pts, yToPx, state.hideVerticals && !state.smooth);
     }
     ctx.restore();
 
@@ -788,10 +776,7 @@ export function createChart({
       seriesData.push({ color: s.color, alpha: isH2H ? 0.7 : 0.5, pts });
     }
 
-    const lineW = state.thickLines ? (state.smooth ? 3.5 : 3) : (state.smooth ? 2 : 1.5);
-    const offsetStep = state.offsetLines ? lineW + 1.5 : 0;
-    const maxOffset = offsetStep * Math.max(0, seriesData.length - 1);
-    const innerPlotH = Math.max(1, plotH - maxOffset);
+    const lineW = state.smooth ? 3.5 : 3;
 
     let yMin;
     let yMax;
@@ -802,12 +787,12 @@ export function createChart({
       const K = Math.max(2, enabled.length);
       const yTop = 0.75;
       const yBot = K + 0.25;
-      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * innerPlotH;
+      yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * plotH;
     } else if (mode === 'lead') {
       yMin = -4;
       yMax = 104;
       yStep = 25;
-      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * innerPlotH;
+      yToPx = (y) => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
     } else if (mode === 'ceiling' || mode === 'rel') {
       if (!Number.isFinite(minY)) minY = 90;
       const hi = Number.isFinite(maxY) ? Math.max(100, maxY) : 100;
@@ -851,9 +836,9 @@ export function createChart({
         ? (y) => {
             const lMin = Math.log(yMin);
             const lMax = Math.log(yMax);
-            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * innerPlotH;
+            return pad.top + ((lMax - Math.log(Math.max(yMin, y))) / Math.max(1e-9, lMax - lMin)) * plotH;
           }
-        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * innerPlotH;
+        : (y) => pad.top + ((yMax - y) / Math.max(1e-9, yMax - yMin)) * plotH;
     }
 
     // Gridlines and Y labels
@@ -1044,15 +1029,13 @@ export function createChart({
     ctx.beginPath();
     ctx.rect(pad.left, pad.top, plotW, plotH);
     ctx.clip();
-    for (let i = 0; i < seriesData.length; i++) {
-      const { color, alpha, pts } = seriesData[i];
+    for (const { color, alpha, pts } of seriesData) {
       if (pts.length === 0) continue;
-      const dy = i * offsetStep;
-      ctx.globalAlpha = state.offsetLines ? 1 : alpha;
+      ctx.globalAlpha = alpha;
       ctx.strokeStyle = color;
       ctx.lineWidth = lineW;
       ctx.lineJoin = 'round';
-      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy, state.hideVerticals && !state.smooth);
+      strokeSegmented(ctx, pts, yToPx, state.hideVerticals && !state.smooth);
     }
 
     // Hover crosshair and exact dots (clipped so eff spikes above yMax don't bleed out)
@@ -1067,13 +1050,11 @@ export function createChart({
       ctx.stroke();
 
       const b = Math.max(0, Math.min(maxBudget, Math.round(state.hoverBudget)));
-      let dotIdx = 0;
       if (mode !== 'rel' && !isH2H && state.showOptimal) {
         ctx.fillStyle = '#e6e8ee';
         ctx.beginPath();
-        ctx.arc(hx, yToPx(transformAtk(mode, optAtk[b], b)) + dotIdx * offsetStep, 3.5, 0, Math.PI * 2);
+        ctx.arc(hx, yToPx(transformAtk(mode, optAtk[b], b)), 3.5, 0, Math.PI * 2);
         ctx.fill();
-        dotIdx++;
       }
       for (const s of enabled) {
         let yVal;
@@ -1088,9 +1069,8 @@ export function createChart({
         }
         ctx.fillStyle = s.color;
         ctx.beginPath();
-        ctx.arc(hx, yToPx(yVal) + dotIdx * offsetStep, 3.5, 0, Math.PI * 2);
+        ctx.arc(hx, yToPx(yVal), 3.5, 0, Math.PI * 2);
         ctx.fill();
-        dotIdx++;
       }
     }
     ctx.restore();
@@ -1187,18 +1167,6 @@ export function createChart({
     state.logX = !state.logX;
     draw();
   });
-  if (btnOffset) {
-    btnOffset.addEventListener('click', () => {
-      state.offsetLines = !state.offsetLines;
-      draw();
-    });
-  }
-  if (btnThick) {
-    btnThick.addEventListener('click', () => {
-      state.thickLines = !state.thickLines;
-      draw();
-    });
-  }
   if (btnNoVert) {
     btnNoVert.addEventListener('click', () => {
       state.hideVerticals = !state.hideVerticals;
