@@ -143,6 +143,11 @@ describe('public/index.html integrity', () => {
     expect(html).toContain('Super Mikal');
     expect(html).toContain('href="./LICENSE.txt"');
     expect(pkg.license).toBe('MIT');
+    expect(html).toContain('<link rel="canonical" href="https://ogh.supermikal.no/">');
+
+    const headersPath = new URL('../public/_headers', import.meta.url);
+    expect(fs.existsSync(headersPath)).toBe(true);
+    expect(fs.readFileSync(headersPath, 'utf8')).toContain('Content-Security-Policy:');
   });
 });
 

@@ -8,6 +8,7 @@ Zero-dependency static web app for finding the optimal (and zero-respec) feed sp
 public/
   index.html         Semantic markup & UI
   styles.css         Dark theme styles
+  _headers           Security & cache headers for Cloudflare Static Assets
   LICENSE.txt        Deployed MIT license + Fan Kit carve-out notice
   assets/            Unaltered Fan Kit pixel UI icons (4 PNGs)
   js/
@@ -34,6 +35,17 @@ bun run cf:dry-run   # Validate Workers Static Assets bundle without deploying
 bun run cf:deploy    # Deploy ./public to Cloudflare Workers
 bun run cf:whoami    # Check Cloudflare CLI auth status
 ```
+
+## Deployment (Cloudflare Workers)
+
+Configured in `wrangler.jsonc` as a pure static-assets Worker (no `main` backend script):
+
+- **Production:** `https://ogh.supermikal.no` (`custom_domain: true`).
+- **Branch previews:** `workers_dev: false` disables the duplicate production `workers.dev` mirror, while `preview_urls: true` enables `<branch>-oghpfo.<subdomain>.workers.dev` preview URLs.
+- **Recommended Workers Builds (GitHub) settings:**
+  - Build command: `bun test`
+  - Deploy command (`main`): `npx wrangler deploy`
+  - Non-production branch deploy command: `npx wrangler versions upload`
 
 ## Game Mechanics & Extending Data
 
