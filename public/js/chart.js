@@ -785,8 +785,8 @@ export function createChart({
     let yToPx;
     if (mode === 'rank') {
       const K = Math.max(2, enabled.length);
-      const yTop = 0.75;
-      const yBot = K + 0.25;
+      const yTop = 0.7;
+      const yBot = K + 0.3;
       yToPx = (r) => pad.top + ((r - yTop) / (yBot - yTop)) * plotH;
     } else if (mode === 'lead') {
       yMin = -4;
@@ -1029,13 +1029,19 @@ export function createChart({
     ctx.beginPath();
     ctx.rect(pad.left, pad.top, plotW, plotH);
     ctx.clip();
-    for (const { color, alpha, pts } of seriesData) {
+    const useRankRails = mode === 'rank' && !state.smooth;
+    const railStep = useRankRails ? lineW + 1.5 : 0;
+    const railOffset = (idx, total) => (useRankRails ? (idx - (total - 1) / 2) * railStep : 0);
+
+    for (let i = 0; i < seriesData.length; i++) {
+      const { color, alpha, pts } = seriesData[i];
       if (pts.length === 0) continue;
-      ctx.globalAlpha = alpha;
+      const dy = railOffset(i, seriesData.length);
+      ctx.globalAlpha = useRankRails ? 1 : alpha;
       ctx.strokeStyle = color;
       ctx.lineWidth = lineW;
       ctx.lineJoin = 'round';
-      strokeSegmented(ctx, pts, yToPx, state.hideVerticals && !state.smooth);
+      strokeSegmented(ctx, pts, (y) => yToPx(y) + dy, state.hideVerticals && !state.smooth);
     }
 
     // Hover crosshair and exact dots (clipped so eff spikes above yMax don't bleed out)
@@ -1056,7 +1062,8 @@ export function createChart({
         ctx.arc(hx, yToPx(transformAtk(mode, optAtk[b], b)), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
-      for (const s of enabled) {
+      for (let i = 0; i < enabled.length; i++) {
+        const s = enabled[i];
         let yVal;
         if (mode === 'rank') {
           const h = h2h.byId.get(s.id);
@@ -1069,7 +1076,7 @@ export function createChart({
         }
         ctx.fillStyle = s.color;
         ctx.beginPath();
-        ctx.arc(hx, yToPx(yVal), 3.5, 0, Math.PI * 2);
+        ctx.arc(hx, yToPx(yVal) + railOffset(i, enabled.length), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }

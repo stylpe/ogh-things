@@ -55,6 +55,7 @@ function makeMockCanvas(label = 'main') {
   const dashCalls = [];
   const outOfBounds = [];
   const texts = [];
+  const arcs = [];
   let lineToCount = 0;
   let clipBox = null;
   let lastRect = null;
@@ -84,7 +85,7 @@ function makeMockCanvas(label = 'main') {
     rect: (x, y, w, h) => { calls++; check('rect', x, y, w, h); lastRect = { x, y, w, h }; },
     fillRect: (x, y, w, h) => { calls++; check('fillRect', x, y, w, h); },
     strokeRect: (x, y, w, h) => { calls++; check('strokeRect', x, y, w, h); },
-    arc: (x, y, r, s, e) => { calls++; check('arc', x, y, r, s, e); },
+    arc: (x, y, r, s, e) => { calls++; check('arc', x, y, r, s, e); arcs.push({ x, y, r }); },
     fillText: (t, x, y) => { calls++; check('fillText', x, y); texts.push(t); },
     setLineDash: (pattern) => { dashCalls.push(pattern); },
     save: () => {},
@@ -102,6 +103,7 @@ function makeMockCanvas(label = 'main') {
     dashCalls,
     outOfBounds,
     texts,
+    arcs,
     setMode: (m) => { currentMode = m; },
     getCalls: () => calls,
     getLineToCount: () => lineToCount,
@@ -382,6 +384,51 @@ describe('createChart rendering and interaction', () => {
     expect(mini.outOfBounds).toEqual([]);
     btnNoVert.dispatch('click');
     expect(chart.state.hideVerticals).toBe(false);
+
+    // Verify centered vertical rails apply ONLY in Strategy Rank Exact mode
+    chart.state.showOptimal = true;
+    strategies[0].enabled = true;
+    strategies[1].enabled = true;
+    strategies[2].enabled = true;
+    strategies[3].enabled = false;
+    strategies[4].enabled = false;
+    chart.state.yMode = 'rank';
+    chart.state.smooth = false;
+    chart.state.xMin = 8000;
+    chart.state.xMax = 12000;
+    chart.state.hoverBudget = 10000;
+    main.arcs.length = 0;
+    main.setMode('rankRails/3');
+    mini.setMode('rankRails/3');
+    chart.draw();
+    expect(main.arcs.length).toBe(3);
+    // Hull and 5x+2 tie at 1st; rails separate them by 4.5px (3px stroke + 1.5px gap)
+    expect(main.arcs[1].y - main.arcs[0].y).toBeCloseTo(4.5, 5);
+
+    // All 5 strategies enabled in rank Exact stay strictly in clip bounds
+    strategies[3].enabled = true;
+    strategies[4].enabled = true;
+    main.arcs.length = 0;
+    main.setMode('rankRails/5');
+    mini.setMode('rankRails/5');
+    chart.draw();
+    expect(main.arcs.length).toBe(5);
+    expect(badCoords).toEqual([]);
+    expect(mini.badCoords).toEqual([]);
+    expect(main.outOfBounds).toEqual([]);
+    expect(mini.outOfBounds).toEqual([]);
+    strategies[3].enabled = false;
+    strategies[4].enabled = false;
+
+    // abs Exact has zero vertical offset for tied Optimal, Hull, and 5x+2 at b = 10,000
+    chart.state.yMode = 'abs';
+    main.arcs.length = 0;
+    main.setMode('absNoOffset');
+    mini.setMode('absNoOffset');
+    chart.draw();
+    expect(main.arcs.length).toBe(4);
+    expect(main.arcs[1].y).toBeCloseTo(main.arcs[0].y, 5);
+    expect(main.arcs[2].y).toBeCloseTo(main.arcs[1].y, 5);
 
     strategies[0].enabled = false;
     chart.state.showOptimal = false;
